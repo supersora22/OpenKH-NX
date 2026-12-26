@@ -1,3 +1,5 @@
+#include "../core/update.h"
+#include "../core/version.h"
 #include "app.h"
 #include <algorithm>
 #include <cmath>
@@ -16,6 +18,23 @@ void App::start() {
     if (state == InstallState::Incomplete)
         message(T("La última compilación quedó a medias"), {T("Pulsa + para compilar de nuevo, o usa Menú > Quitar todos los mods."), T("No arranques el juego hasta hacerlo.")}, true);
     else if (!baseError.empty() && lib.access() == Library::Access::Missing) noGame();      // si ya hay permiso, basta con avisar al aplicar
+}
+
+void App::updateApp() {
+    auto next = std::make_shared<AppRelease>();
+    run(T("Buscando una versión nueva"), [&](const Progress& cb) {
+        *next = fetchApp([this](const std::string& h) { return host.connect(h); }, cb);
+        if (!newerVersion(next->version, APP_VERSION)) message(T("La app está al día"), {fmt(T("Tienes la %s, la última publicada."), APP_VERSION)});
+    });
+    if (next->version.empty() || !newerVersion(next->version, APP_VERSION)) { back = Screen::Menu; return; }
+    ask(fmt(T("¿Actualizar a la %s?"), next->version.c_str()), fmt(T("Ahora tienes la %s. Tus mods, perfiles y ajustes no se tocan."), APP_VERSION), [this, next] {
+        run(T("Actualizando la app"), [&](const Progress&) {
+            replaceChecked(lib.paths.self, next->nro);
+            message(T("App actualizada"), {fmt(T("Cierra la app y vuelve a abrirla para usar la %s."), next->version.c_str())});
+        });
+        back = Screen::Menu;
+    });
+    back = Screen::Menu;
 }
 
 void App::noGame() {
@@ -130,6 +149,7 @@ std::vector<App::MenuItem> App::menuItems() {
             refresh();
             screen = Screen::Menu;
         }});
+        v.push_back({T("Actualizar la app"), fmt(T("Tienes la %s. Busca una nueva en GitHub"), APP_VERSION), [this] { updateApp(); }});
         v.push_back({lib.keepOriginals() ? T("Guardar los originales: Sí") : T("Guardar los originales: No"),
                      lib.keepOriginals() ? fmt(T("Ocupan %d MB. Permite aplicar mods sin abrir con R"), (int)((lib.keptSize() + (1 << 20) - 1) >> 20)) : T("Actívalo para aplicar mods y cambiar de perfil sin R"), [this] {
             run(T("Guardando los originales"), [&](const Progress& cb) {
@@ -184,7 +204,7 @@ std::vector<App::MenuItem> App::menuItems() {
                 }, true);
             }},
             {T("Volver a leer la carpeta de mods"), "/switch/openkh-nx/mods/bbs", [this] { run(T("Leyendo"), [&](const Progress&) {}); }},
-            {T("Ajustes"), T("Idioma, originales y lectura del juego"), [this] { settings = true; menuSel = 0; screen = Screen::Menu; }}};
+            {T("Ajustes"), T("Idioma, actualizaciones y lectura del juego"), [this] { settings = true; menuSel = 0; screen = Screen::Menu; }}};
 }
 
 bool App::frame(uint32_t b) {

@@ -182,7 +182,7 @@ private:
     Framebuffer fb_;
 };
 
-int main(int, char**) {
+int main(int argc, char** argv) {
     plInitialize(PlServiceType_User);
     appletLockExit();                       // permite terminar bien si se cierra durante una escritura
     {
@@ -200,6 +200,8 @@ int main(int, char**) {
         setLanguage(lang);
         std::string err = mountGame(p.root + "/lectura.txt");
         p.sd = "sdmc:";
+        p.self = p.root + "/openkh-nx.nro";
+        if (argc > 0 && argv[0] && startsWith(argv[0], "sdmc:/") && endsWith(toLower(argv[0]), ".nro") && fileExists(argv[0])) p.self = argv[0];
         p.contents = CONTENTS;
         if (err.empty()) p.game = "game:";
         SwitchHost host;

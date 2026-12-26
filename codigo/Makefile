@@ -40,7 +40,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	openkh-nx
 APP_TITLE	:=	OpenKH-NX
 APP_AUTHOR	:=	supersora22
-APP_VERSION	:=	0.8.0
+APP_VERSION	:=	$(shell sed -n 's/^.define APP_VERSION "\(.*\)"/\1/p' $(TOPDIR)/source/core/version.h)
 BUILD		:=	build
 SOURCES		:=	source source/core source/ui source/third_party/libyaml
 DATA		:=	data

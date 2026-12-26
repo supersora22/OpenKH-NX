@@ -74,6 +74,7 @@ private:
     int slide(int extra, int speed);
     void line(int x, int y, int size, Color c, const std::string& s, int maxW, bool selected);
 
+    void updateApp();
     void noGame();                              // explica por qué no se lee el juego y cómo arreglarlo
     void refresh();
     void draw();

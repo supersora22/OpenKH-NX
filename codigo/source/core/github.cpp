@@ -110,9 +110,14 @@ std::vector<CatalogMod> Github::catalog(const Progress& cb) {
     std::vector<CatalogMod> r;
     std::string file = lib.paths.catalogs();
     auto lines = readLines(file);
-    // La 0.3.0 creaba el archivo con el catálogo de PC, cuyos mods en su mayoría no sirven en Switch
-    if (lines.empty() || (lines.size() == 2 && startsWith(lines[0], "# Catálogos") && lines[1] == "OpenKH/mods-manager-feed")) {
-        std::string d = "# Tus catálogos de mods para Switch, uno por línea: usuario/repositorio que contenga downloadable-mods.json\n";
+    // Catálogo de serie. Solo se añade una vez: si alguien quita la línea, se respeta.
+    static const char* const Default = "supersora22/nswitch-kh-mods";
+    static const char* const Head = "# Catálogos de mods para Switch, uno por línea: usuario/repositorio con downloadable-mods.json. Borra una línea para quitarlo.";
+    // La 0.3.0 traía el catálogo de PC, cuyos mods en su mayoría no sirven en Switch
+    if (lines.size() == 2 && startsWith(lines[0], "# Catálogos") && lines[1] == "OpenKH/mods-manager-feed") lines.clear();
+    if (std::find(lines.begin(), lines.end(), Head) == lines.end()) {
+        std::string d = std::string(Head) + "\n" + Default + "\n";
+        for (auto& l : lines) if (!startsWith(l, "# Tus catálogos") && !same(l, Default)) d += l + "\n";
         writeFile(file, d.data(), d.size());
     }
     auto step = [&](const std::string& s, float v) { if (!cb(s, v)) throw Cancelled(); };

@@ -29,6 +29,7 @@ struct Paths {
     std::string saved() const { return root + "/saved"; }
     std::string state() const { return root + "/state.txt"; }
     std::string hblCopy() const { return root + "/hbl-original.nsp"; }     // el cargador de homebrew antes de darle permiso
+    std::string self;                       // el .nro que se está ejecutando
     std::string languageFile() const { return root + "/idioma.txt"; }
     std::string log() const { return root + "/log.txt"; }
 };
@@ -111,3 +112,5 @@ private:
     std::vector<std::unique_ptr<Package>> openBase();
     std::pair<std::string, std::string> locate(const char* pkg) const;
 };
+
+void replaceChecked(const std::string& path, const Bytes& data);     // escribe al lado, comprueba y sustituye

@@ -211,7 +211,7 @@ void Library::adoptForeign() {
 static const char* const Own = "paquete instalado", * const Kept = "archivos guardados";
 
 // Escribe al lado, comprueba lo escrito y solo entonces sustituye
-static void replaceChecked(const std::string& p, const Bytes& b) {
+void replaceChecked(const std::string& p, const Bytes& b) {
     std::string t = p + ".tmp";
     try {
         writeFile(t, b.data(), b.size());

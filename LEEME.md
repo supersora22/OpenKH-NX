@@ -1,4 +1,4 @@
-# OpenKH-NX 0.8.0
+# OpenKH-NX 0.8.1
 
 Por **supersora22**. · [English](README.md)
 
@@ -12,7 +12,7 @@ Lee los mismos `mod.yml` que el Mod Manager de PC y los compila en la propia con
 
 ## Poner
 
-1. Descarga `openkh-nx.nro` de [Releases](ENLACE) y cópialo en `/switch/openkh-nx/` de la SD. La app crea las demás carpetas.
+1. Descarga `openkh-nx.nro` de [Releases](https://github.com/supersora22/OpenKH-NX/releases) y cópialo en `/switch/openkh-nx/` de la SD. La app crea las demás carpetas.
 2. Con la app abierta, la pestaña Descargar (`ZL`/`ZR`) baja mods de GitHub. También puedes copiar mods a `/switch/openkh-nx/install/` en `.zip` o `.bbspcpatch`
    (o ya descomprimidos en `/switch/openkh-nx/mods/bbs/<mod>/`).
 3. Mantén R sobre el icono de KINGDOM HEARTS hasta que salga el menú homebrew y abre OpenKH-NX.
@@ -31,6 +31,11 @@ El primero de la lista gana si dos mods tocan el mismo archivo, igual que en PC.
 Español e inglés. Usa el de la consola (inglés si no es español) y se cambia en `−` > Ajustes > Idioma.
 Para añadir otro: copia `codigo/source/idiomas/en.inc`, traduce la segunda columna, apúntalo en `source/core/lang.cpp`
 y comprueba que no falte nada con `herramientas/idiomas.py`.
+
+## Actualizar la app
+
+Usa `−` > Ajustes > Actualizar la app. Baja la última versión publicada en GitHub y pregunta antes de instalarla.
+Tus mods, perfiles y ajustes se conservan.
 
 ## Perfiles
 
@@ -68,7 +73,7 @@ Para tener tu propia lista, crea un repositorio con `downloadable-mods.json`:
 ```
 
 y añádelo en la app en Descargar > Añadir un catálogo (se guarda en `/switch/openkh-nx/catalogs.txt`).
-La app no trae ningún catálogo: el de OpenKH es de mods de PC. Si no, cualquiera puede instalar tu mod
+La app trae [nswitch-kh-mods](https://github.com/supersora22/nswitch-kh-mods), una lista de mods que funcionan en Switch, donde puedes proponer el tuyo. Si no, cualquiera puede instalar tu mod
 escribiendo `usuario/repositorio`.
 
 ## Para modders: archivos .arc nuevos
@@ -76,7 +81,7 @@ escribiendo `usuario/repositorio`.
 Si solo cambias texturas o archivos que ya existen en el juego, no necesitas esto.
 
 Si tu mod añade un `.arc` nuevo, o con más texturas que el original, y la app avisa de
-"el juego no usa el recurso HD...", descarga `tabla-texturas.html` de [Releases](ENLACE)
+"el juego no usa el recurso HD...", descarga `tabla-texturas.html` de [Releases](https://github.com/supersora22/OpenKH-NX/releases)
 y ábrelo en el navegador. Arrastra tu `.arc` y sus texturas, di cuál es cada una y usa
 el archivo que te guarda. Necesita OpenKH-NX 0.6.4 o posterior.
 

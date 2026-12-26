@@ -1,4 +1,4 @@
-# OpenKH-NX 0.8.0
+# OpenKH-NX 0.8.1
 
 By **supersora22**. · [Español](LEEME.md)
 
@@ -12,7 +12,7 @@ It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on t
 
 ## Getting started
 
-1. Download `openkh-nx.nro` from [Releases](ENLACE) and copy it to `/switch/openkh-nx/` on the SD card. The app creates the other folders.
+1. Download `openkh-nx.nro` from [Releases](https://github.com/supersora22/OpenKH-NX/releases) and copy it to `/switch/openkh-nx/` on the SD card. The app creates the other folders.
 2. Hold **R** on the KINGDOM HEARTS icon until the homebrew menu appears, and open OpenKH-NX.
    The first time it asks "Read the collection's files?". If you accept, close everything and open it again the same way.
 3. Get some mods, in any of these ways:
@@ -37,6 +37,11 @@ English and Spanish. The app uses the console's language (English if it isn't Sp
 
 To add another one, copy `codigo/source/idiomas/en.inc`, translate the second column, register it in `source/core/lang.cpp`
 and check that nothing is missing with `herramientas/idiomas.py`.
+
+## Updating the app
+
+Use `−` > Settings > Update the app. It downloads the latest release from GitHub and asks before installing it.
+Your mods, profiles and settings are kept.
 
 ## Profiles
 
@@ -83,14 +88,14 @@ Anyone can install your mod by typing `user/repository`. To have your own list, 
 ```
 
 and add it in the app in Download > Add a catalogue (it is saved in `/switch/openkh-nx/catalogs.txt`).
-The app doesn't come with any catalogue: OpenKH's is for PC mods.
+The app comes with [nswitch-kh-mods](https://github.com/supersora22/nswitch-kh-mods), a list of mods that work on Switch. You can submit yours there.
 
 ## For modders: new .arc files
 
 If you only change textures or files that already exist in the game, you don't need this.
 
 If your mod adds a new `.arc`, or one with more textures than the original, and the app warns that
-"the game doesn't use the HD asset...", download `tabla-texturas.html` from [Releases](ENLACE)
+"the game doesn't use the HD asset...", download `tabla-texturas.html` from [Releases](https://github.com/supersora22/OpenKH-NX/releases)
 and open it in your browser. Drag in your `.arc` and its textures, say which one is which, and use
 the file it saves. It needs OpenKH-NX 0.6.4 or later. The tool itself is in Spanish.
 
