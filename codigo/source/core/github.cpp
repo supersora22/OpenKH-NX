@@ -33,9 +33,9 @@ static std::string repoRef(const std::string& r) { size_t p = r.find('@'); retur
 static std::string rawUrl(const std::string& r, const char* file) { return "https://raw.githubusercontent.com/" + repoPath(r) + "/" + repoRef(r) + "/" + file; }
 
 namespace {
-// Recorre el JSON y se queda con mods.<juego>[].repo
+// Recorre el JSON y entrega cada texto con su ruta
 struct Json {
-    const std::string& s; size_t i = 0; std::string game; std::vector<std::string> out;
+    const std::string& s; size_t i = 0; std::function<void(const std::vector<std::string>& path, const std::string& text)> found;
     [[noreturn]] void bad() { throw Error(fmt(T("Catálogo mal escrito (posición %d)"), (int)i)); }
     void ws() { while (i < s.size() && strchr(" \t\r\n", s[i])) i++; }
     char peek() { ws(); if (i >= s.size()) bad(); return s[i]; }
@@ -67,7 +67,7 @@ struct Json {
             i++;
         } else if (c == '"') {
             std::string v = str();
-            if (path.size() == 4 && path[0] == "mods" && toLower(path[1]) == game && path[2] == "[]" && path[3] == "repo") out.push_back(v);
+            found(path, v);
         } else {
             size_t b = i;
             while (i < s.size() && !strchr(",]} \t\r\n", s[i])) i++;
@@ -77,12 +77,36 @@ struct Json {
 };
 }
 
-std::vector<std::string> parseCatalog(const std::string& json, const std::string& game) {
-    Json j{json, startsWith(json, "\xEF\xBB\xBF") ? 3u : 0u, game, {}};
+static void readJson(const std::string& json, decltype(Json::found) found) {
+    Json j{json, startsWith(json, "\xEF\xBB\xBF") ? 3u : 0u, std::move(found)};
     std::vector<std::string> path;
     j.value(path);
+}
+static void addRepo(std::vector<std::string>& r, const std::string& text) {
+    std::string p = parseRepo(text);
+    if (!p.empty() && std::find(r.begin(), r.end(), p) == r.end()) r.push_back(p);
+}
+
+std::vector<std::string> parseCatalog(const std::string& json, const std::string& game) {
     std::vector<std::string> r;
-    for (auto& x : j.out) { std::string p = parseRepo(x); if (!p.empty() && std::find(r.begin(), r.end(), p) == r.end()) r.push_back(p); }
+    readJson(json, [&](const std::vector<std::string>& path, const std::string& v) {
+        if (path.size() == 4 && path[0] == "mods" && toLower(path[1]) == game && path[2] == "[]" && path[3] == "repo") addRepo(r, v);
+    });
+    return r;
+}
+std::vector<std::string> parseHidden(const std::string& json) {
+    std::vector<std::string> r;
+    readJson(json, [&](const std::vector<std::string>& path, const std::string& v) { if (path.size() == 2 && path[0] == "hidden") addRepo(r, v); });
+    return r;
+}
+std::vector<TaggedRepo> parseSearch(const std::string& json) {
+    std::vector<TaggedRepo> r;
+    readJson(json, [&](const std::vector<std::string>& path, const std::string& v) {
+        if (path.size() < 3 || path[0] != "items") return;
+        if (path.size() == 3 && path[2] == "full_name") r.push_back({parseRepo(v), {}});
+        else if (path.size() == 4 && path[2] == "topics" && !r.empty()) r.back().topics.push_back(v);
+    });
+    r.erase(std::remove_if(r.begin(), r.end(), [](auto& x) { return x.repo.empty(); }), r.end());
     return r;
 }
 
@@ -98,7 +122,7 @@ static std::string catalogUrl(const std::string& l) {
 int Github::addCatalog(const std::string& text) {
     std::string l = trim(text), url = catalogUrl(l);
     if (url != l) l = parseRepo(l);
-    int n = (int)parseCatalog(httpText(net, url), "bbs").size();    // si no se puede leer, no se guarda
+    int n = (int)parseCatalog(httpText(net, url), lib.paths.g->id).size();    // si no se puede leer, no se guarda
     std::string s;
     for (auto& x : readLines(lib.paths.catalogs())) { if (toLower(x) == toLower(l)) return n; s += x + "\n"; }
     s += l + "\n";
@@ -121,31 +145,56 @@ std::vector<CatalogMod> Github::catalog(const Progress& cb) {
         writeFile(file, d.data(), d.size());
     }
     auto step = [&](const std::string& s, float v) { if (!cb(s, v)) throw Cancelled(); };
-    std::vector<std::string> repos;
+    std::vector<std::string> repos, hidden;
     int good = 0; std::string last;
     for (auto& l : readLines(file)) {
         if (l[0] == '#') continue;
         step(T("Catálogo ") + l, 0.02f);
         try {
-            for (auto& x : parseCatalog(httpText(net, catalogUrl(l)), "bbs")) if (std::none_of(repos.begin(), repos.end(), [&](auto& y) { return same(x, y); })) repos.push_back(x);
+            const std::string json = httpText(net, catalogUrl(l));
+            for (auto& x : parseHidden(json)) hidden.push_back(x);
+            for (auto& x : parseCatalog(json, lib.paths.g->id)) if (std::none_of(repos.begin(), repos.end(), [&](auto& y) { return same(x, y); })) repos.push_back(x);
             good++;
         } catch (const std::exception& e) { last = l + ": " + e.what(); warnings.push_back(last); }
     }
+    // Los que su autor ha etiquetado en GitHub, como hace OpenKH con openkh-mod. Detrás de los de las listas
+    const size_t listed = repos.size();
+    step(T("Buscando en GitHub"), 0.06f);
+    try {
+        for (auto& t : parseSearch(httpText(net, "https://api.github.com/search/repositories?q=topic:" + topic + "+fork:true&sort=updated&per_page=100"))) {
+            auto is = [&](const std::string& x) { return same(repoPath(x), t.repo); };      // en una lista puede ir con @rama
+            if (std::any_of(repos.begin(), repos.end(), is) || std::any_of(hidden.begin(), hidden.end(), is)) continue;
+            // Las etiquetas de juego son opcionales, y ahorran leer la ficha de los que son de otro
+            bool mine = false, other = false;
+            for (auto& g : t.topics) for (const char* k : {"bbs", "kh1", "kh2", "kh3d", "recom"}) if (g == k) (g == lib.paths.g->id ? mine : other) = true;
+            if (mine || !other) repos.push_back(t.repo);
+        }
+        good++;
+    } catch (const std::exception& e) { last = std::string(T("Buscador de GitHub: ")) + e.what(); warnings.push_back(last); }
     if (!good && !last.empty()) throw Error(last);
     for (size_t i = 0; i < repos.size(); i++) {
         step(repos[i], 0.1f + 0.9f * i / repos.size());
         CatalogMod m;
         m.repo = m.title = repos[i];
-        for (auto& x : lib.mods) m.installed |= same(x.repo, m.repo);
+        bool ok = i < listed;           // los etiquetados, solo si tienen un mod.yml de este juego
         try {
-            std::string y = httpText(net, rawUrl(m.repo, "mod.yml"));
+            std::string y;
+            if (i >= listed) {
+                // La rama de Switch manda. Solo se usa la principal si GitHub contesta que esa no existe
+                try { y = httpText(net, rawUrl(m.repo + "@" + branch, "mod.yml")); m.repo += "@" + branch; }
+                catch (const HttpError& e) { if (e.status != 404) throw; }
+            }
+            if (y.empty()) y = httpText(net, rawUrl(m.repo, "mod.yml"));
             Mod t = parseMod(Bytes(y.begin(), y.end()), m.repo);
+            t.target = lib.paths.g;
+            ok |= t.error.empty() && t.fits();
             if (t.error.empty()) {
                 m.title = t.title; m.author = t.author; m.description = t.description;
                 for (auto& a : t.assets) m.scripts |= isScript(a.name);
             }
         } catch (const std::exception&) {}      // sin ficha: se muestra el nombre del repositorio
-        r.push_back(m);
+        for (auto& x : lib.mods) m.installed |= same(x.repo, m.repo);
+        if (ok) r.push_back(m);
     }
     return r;
 }
@@ -185,7 +234,7 @@ std::vector<std::string> Github::updates(const Progress& cb) {
     return r;
 }
 
-void Github::install(const std::string& repo, const Progress& cb) {
+const Game* Github::install(const std::string& repo, const Progress& cb) {
     std::string zip = lib.paths.root + "/download.zip";
     struct Clean { std::string p; ~Clean() { remove(p.c_str()); } } clean{zip};
     int64_t got = 0, avail = freeSpace(lib.paths.root);
@@ -204,7 +253,8 @@ void Github::install(const std::string& repo, const Progress& cb) {
     }
     std::string id = repo;      // cada rama es un mod distinto, en su carpeta
     for (size_t i = id.find('@'); i < id.size(); i++) if (id[i] == '/') id[i] = '_';
-    lib.installZip(zip, id, repo, [&](const std::string&, float v) { return cb(T("Descomprimiendo ") + repo, 0.7f + 0.3f * v); });
+    const Game* of = lib.installZip(zip, id, repo, [&](const std::string&, float v) { return cb(T("Descomprimiendo ") + repo, 0.7f + 0.3f * v); });
     lib.save();
     lib.load();
+    return of;
 }

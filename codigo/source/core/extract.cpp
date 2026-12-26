@@ -1,5 +1,7 @@
 #include "extract.h"
 #include "bbs_names.inc"
+#include "kh1_names.inc"
+#include "kh2_names.inc"
 #include <algorithm>
 #include <set>
 
@@ -9,7 +11,7 @@ GameFiles::GameFiles(const Paths& p, const Progress& cb) : out_(p.extracted()) {
     if (!cb(T("Preparando los nombres"), 0.1f)) throw Cancelled();
     std::map<Md5, std::string> names;
     {
-        Bytes t = zDecompress(Bytes(NamesZ, NamesZ + sizeof NamesZ), NamesSize);
+        Bytes t = p.g == findGame("kh2") ? zDecompress(Bytes(NamesKh2Z, NamesKh2Z + sizeof NamesKh2Z), NamesKh2Size) : p.g == findGame("kh1") ? zDecompress(Bytes(NamesKh1Z, NamesKh1Z + sizeof NamesKh1Z), NamesKh1Size) : zDecompress(Bytes(NamesZ, NamesZ + sizeof NamesZ), NamesSize);
         for (auto a = t.begin(); a < t.end();) {
             auto b = std::find(a, t.end(), '\n');
             std::string s(a, b);
@@ -22,9 +24,9 @@ GameFiles::GameFiles(const Paths& p, const Progress& cb) : out_(p.extracted()) {
     auto st = readLines(p.state());
     if (!st.empty()) built = st[0];
     std::set<Md5> seen;
-    const char* const pk[4] = {"bbs_first", "bbs_second", "bbs_third", "bbs_fourth"};
-    for (int i = 0; i < 4; i++) {
-        if (!cb(std::string(T("Leyendo ")) + pk[i], 0.3f + 0.15f * i)) throw Cancelled();
+    const auto& pk = p.g->packages;
+    for (int i = 0; i < (int)pk.size(); i++) {
+        if (!cb(std::string(T("Leyendo ")) + pk[i], 0.3f + 0.6f * i / pk.size())) throw Cancelled();
         std::string f;
         for (auto& d : {p.game, p.base()})
             if (f.empty() && !d.empty() && fileExists(d + "/" + pk[i] + ".hed") && fileExists(d + "/" + pk[i] + ".pkg")) f = d + "/" + pk[i];

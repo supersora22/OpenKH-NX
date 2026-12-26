@@ -13,13 +13,14 @@ struct Host {
     virtual bool cancelRequested() = 0;     // se consulta durante las operaciones largas
     virtual void busy(bool on) = 0;         // evita que la consola se duerma
     virtual double seconds() = 0;
+    virtual std::string openGame(Paths& p) = 0;    // prepara la lectura de p.g y rellena p.game y p.contents. Devuelve el motivo si no se puede
     virtual std::string keyboard(const std::string& title, const std::string& guide) = 0;   // vacio = cancelado
     virtual std::unique_ptr<Stream> connect(const std::string& host) = 0;
 };
 
 class App {
 public:
-    App(Host& h, Paths p, std::string mountError);
+    App(Host& h, Paths p);
     bool frame(uint32_t pressed);           // false = salir
     Canvas canvas{1280, 720};
     void start();                           // tras cargar las fuentes
@@ -27,7 +28,6 @@ private:
     enum class Screen { List, Menu, Confirm, Message, Options, Files, Catalog, Profiles };
     Host& host;
     Library lib;
-    std::string mountError;
     Screen screen = Screen::List;
     int sel = 0, top = 0, menuSel = 0, optSel = 0, scroll = 0;
     bool dirty = true, quit = false, upToDate = false;
@@ -75,6 +75,7 @@ private:
     void line(int x, int y, int size, Color c, const std::string& s, int maxW, bool selected);
 
     void updateApp();
+    void useGame(const Game& g);
     void noGame();                              // explica por qué no se lee el juego y cómo arreglarlo
     void refresh();
     void draw();

@@ -3,6 +3,7 @@
 #include "app.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 const Color Line{78, 78, 88}, Text{244, 242, 236}, Muted{182, 182, 192}, Soft{232, 232, 240}, Navy{8, 22, 74},
@@ -10,9 +11,14 @@ const Color Line{78, 78, 88}, Text{244, 242, 236}, Muted{182, 182, 192}, Soft{23
 const int MsgRows = 11, RowH = 78, ListTop = 104, ListBottom = 648, ListW = 700, Rows = (ListBottom - ListTop) / RowH;
 }
 
-App::App(Host& h, Paths p, std::string e) : host(h), lib(std::move(p)), mountError(std::move(e)) {}
+static std::string sizeText(int64_t n);
+
+App::App(Host& h, Paths p) : host(h), lib(std::move(p)) {}
 
 void App::start() {
+    auto last = readLines(lib.paths.gameFile());
+    if (!last.empty()) if (auto* g = findGame(last[0])) lib.paths.g = g;
+    host.openGame(lib.paths);
     try { lib.prepareFolders(); refresh(); }
     catch (const std::exception& e) { message(T("No se puede usar la tarjeta SD"), {e.what()}, true); return; }
     if (state == InstallState::Incomplete)
@@ -37,6 +43,20 @@ void App::updateApp() {
     back = Screen::Menu;
 }
 
+// Cada juego tiene sus mods, perfiles y paquetes; cambiar no toca lo que ya está aplicado en los demás
+void App::useGame(const Game& g) {
+    run(T("Abriendo ") + std::string(g.title), [&](const Progress& cb) {
+        cb("", 0);
+        game.reset(); nodes.clear(); catalog.clear(); profs.clear(); preview = Image();
+        sel = top = catSel = profSel = 0;
+        lib.paths.g = &g;
+        host.openGame(lib.paths);
+        lib.prepareFolders();
+        writeFile(lib.paths.gameFile(), g.id, strlen(g.id));
+    });
+    if (screen == Screen::List && !baseError.empty() && lib.access() == Library::Access::Missing) noGame();
+}
+
 void App::noGame() {
     if (lib.access() == Library::Access::Missing) {
         ask(T("¿Leer archivos de la colección?"), "", [this] {
@@ -48,7 +68,7 @@ void App::noGame() {
         }, true);
         return;
     }
-    message(T("Hay que leer el juego"), {T("Para aplicar mods tengo que leer Birth by Sleep."), "", T("1. Cierra la app y KINGDOM HEARTS."), T("2. Mantén R sobre el icono del juego hasta que salga el menú homebrew."),
+    message(T("Hay que leer el juego"), {fmt(T("Para aplicar mods tengo que leer %s."), lib.paths.g->title), "", T("1. Cierra la app y KINGDOM HEARTS."), T("2. Mantén R sobre el icono del juego hasta que salga el menú homebrew."),
         T("3. Abre OpenKH-NX y pulsa +."), "", T("Si cambias de mods a menudo, activa Menú > Ajustes > Guardar los originales y no hará falta R cada vez.")}, true);
 }
 
@@ -161,8 +181,8 @@ std::vector<App::MenuItem> App::menuItems() {
             });
             back = Screen::Menu;
         }});
-        v.push_back({T("Copiar los paquetes a la SD"), T("Opcional: ocupa 3,6 GB; sirve para abrir la app sin R"), [this] {
-            ask(T("¿Copiar los paquetes a la SD?"), T("Hacen falta unos 3,6 GB libres y tarda varios minutos."), [this] {
+        v.push_back({T("Copiar los paquetes a la SD"), fmt(T("Opcional: ocupa %s; sirve para abrir la app sin R"), sizeText((int64_t)lib.paths.g->megas << 20).c_str()), [this] {
+            ask(T("¿Copiar los paquetes a la SD?"), fmt(T("Hacen falta unos %s libres y tarda varios minutos."), sizeText((int64_t)lib.paths.g->megas << 20).c_str()), [this] {
                 run(T("Copiando el juego"), [&](const Progress& cb) { lib.extractBase(cb); message(T("Hecho"), {T("Ya puedes abrir la app también desde el álbum.")}); });
                 back = Screen::Menu;
             });
@@ -181,7 +201,11 @@ std::vector<App::MenuItem> App::menuItems() {
         }});
         return v;
     }
-    return {{T("Instalar mods en .zip"), T("Lee /switch/openkh-nx/install (.zip y .bbspcpatch)"), [this] {
+    size_t at = 0;
+    while (&games()[at] != lib.paths.g) at++;
+    const Game& other = games()[(at + 1) % games().size()];
+    return {{T("Juego: ") + std::string(lib.paths.g->title), T("A: cambiar a ") + std::string(other.title), [this, &other] { useGame(other); }},
+            {T("Instalar mods en .zip"), T("Lee /switch/openkh-nx/install (.zip o .pcpatch de cada juego)"), [this] {
                 run(T("Instalando mods"), [&](const Progress& cb) {
                     auto r = lib.installZips(cb);
                     if (r.empty()) r.push_back(T("No hay ningún .zip en /switch/openkh-nx/install"));
@@ -203,7 +227,7 @@ std::vector<App::MenuItem> App::menuItems() {
                     run(T("Borrando"), [&](const Progress&) { lib.removeMod(id); });
                 }, true);
             }},
-            {T("Volver a leer la carpeta de mods"), "/switch/openkh-nx/mods/bbs", [this] { run(T("Leyendo"), [&](const Progress&) {}); }},
+            {T("Volver a leer la carpeta de mods"), std::string("/switch/openkh-nx/mods/") + lib.paths.g->id, [this] { run(T("Leyendo"), [&](const Progress&) {}); }},
             {T("Ajustes"), T("Idioma, actualizaciones y lectura del juego"), [this] { settings = true; menuSel = 0; screen = Screen::Menu; }}};
 }
 
@@ -225,7 +249,7 @@ bool App::frame(uint32_t b) {
         if ((b & BtnA) && n) {
             // Al activar pasa al final de los activos; al desactivar, al principio de los inactivos
             Mod m = lib.mods[sel];
-            if (!m.enabled && (!m.error.empty() || !m.forBbs())) { message(m.title, m.notes(), true); break; }
+            if (!m.enabled && (!m.error.empty() || !m.fits())) { message(m.title, m.notes(), true); break; }
             m.enabled = !m.enabled;
             lib.mods.erase(lib.mods.begin() + sel);
             int k = lib.enabledCount();
@@ -241,7 +265,7 @@ bool App::frame(uint32_t b) {
         if (b & BtnPlus) {
             if (!baseError.empty()) noGame();
             else if (state == InstallState::Foreign)
-                ask(T("Ya hay un mod instalado a mano"), T("Tienes un bbs_first propio en atmosphere. Lo guardaré en /switch/openkh-nx/previous y pondré tus mods encima, sin perder el que ya usas."), [this] { build(false); });
+                ask(T("Ya hay un mod instalado a mano"), fmt(T("Tienes un %s propio en atmosphere. Lo guardaré en la carpeta previous de la app y pondré tus mods encima, sin perder el que ya usas."), lib.paths.g->first()), [this] { build(false); });
             else build(false);
         }
         if (b & BtnB) quit = true;
@@ -426,7 +450,7 @@ void App::drawList() {
         row(r, i == sel);
         // interruptor
         toggle(66, y + 20, m.enabled);
-        bool bad = !m.error.empty() || !m.forBbs();
+        bool bad = !m.error.empty() || !m.fits();
         int right = 30 + r.w - 20;
         if (m.enabled) { std::string k = fmt(T("%d.º"), i + 1); int w = canvas.measure(k, 22); canvas.text(right - w, y + 22, 22, i == sel ? Navy : Gold, k); right -= w + 14;
             for (auto& c : clashes) if (c.loser == m.id) { int q = canvas.measure(T("Choca"), 20); canvas.text(right - q, y + 24, 20, i == sel ? Navy : Bad, T("Choca")); right -= q + 14; break; } }
@@ -469,7 +493,7 @@ void App::drawDetails() {
         if (c.loser == m.id) { para(lib.titleOf(c.winner) + fmt(T(" le pisa %d archivo(s). Súbelo por encima si quieres que gane este."), (int)c.files.size()), 20, Bad); y += 6; }
         if (c.winner == m.id) { para(fmt(T("Gana en %d archivo(s) a "), (int)c.files.size()) + lib.titleOf(c.loser), 20, Good); y += 6; }
     }
-    for (auto& s : m.notes()) { para(s, 20, m.error.empty() && m.forBbs() ? Gold : Bad); y += 6; }
+    for (auto& s : m.notes()) { para(s, 20, m.error.empty() && m.fits() ? Gold : Bad); y += 6; }
     if (!m.repo.empty()) para("github.com/" + m.repo, 20, Muted);
     if (!m.assets.empty()) { para(fmt(T("Archivos en el mod: %d"), (int)m.assets.size()), 20, Muted); y += 6; }
     para(m.description, 21, Text);
@@ -479,10 +503,10 @@ void App::drawDetails() {
 
 void App::drawMenu() {
     auto it = menuItems();
-    const int step = 78, h = 44 + (int)it.size() * step, y0 = 330 - h / 2;
+    const int step = it.size() > 7 ? 74 : 78, h = 24 + (int)it.size() * step, y0 = 326 - h / 2;
     panel({240, y0, 800, h});
     for (int i = 0; i < (int)it.size(); i++) {
-        Rect r{260, y0 + 22 + i * step, 760, 72};
+        Rect r{260, y0 + 12 + i * step, 760, 72};
         if (i == menuSel) row(r, true);
         canvas.text(322, r.y + 7, 25, Text, it[i].title);
         line(322, r.y + 40, 20, i == menuSel ? Soft : Muted, it[i].text, 670, i == menuSel);
@@ -564,7 +588,7 @@ void App::extractSelected() {
         run(T("Extrayendo"), [&](const Progress& cb) {
             auto r = game->extract(what, withHd, cb);
             std::vector<std::string> l{fmt(T("Escritos: %d. Ya estaban: %d. Texturas y recursos HD: %d."), r.files, r.skipped, r.hd),
-                                       T("Están en /switch/openkh-nx/extracted/bbs (carpetas original y remastered).")};
+                                       fmt(T("Están en /switch/openkh-nx/extracted/%s (carpetas original y remastered)."), lib.paths.g->id)};
             for (auto& w : r.warnings) l.push_back("• " + w);
             message(r.warnings.empty() ? T("Extracción terminada") : T("Extracción terminada, con avisos"), l);
         });
@@ -573,7 +597,7 @@ void App::extractSelected() {
     };
     if (n.count < 200) { go(); return; }
     ask(T("¿Extraer ") + (what.empty() ? std::string(T("todo el juego")) : what.substr(0, what.size() - n.isDir - (n.isAll ? 1 : 0))) + "?",
-        fmt(T("Son %d archivos, %s"), n.count, sizeText(n.size).c_str()) + (withHd ? T(", más sus texturas HD (el juego entero son casi 10 GB).") : T(", sin texturas HD.")) +
+        fmt(T("Son %d archivos, %s"), n.count, sizeText(n.size).c_str()) + (withHd ? T(", más sus texturas HD (con el juego entero son muchos GB).") : T(", sin texturas HD.")) +
         T(" Puede tardar bastante. Si cancelas, la próxima vez sigue por donde iba."), go);
     back = Screen::Files;
 }
@@ -627,8 +651,9 @@ void App::openCatalog() {
 void App::installRepo(const std::string& repo) {
     run(T("Descargando de GitHub"), [&](const Progress& cb) {
         Github g(lib, [this](const std::string& h) { return host.connect(h); });
-        g.install(repo, cb);
+        const Game* of = g.install(repo, cb);
         std::vector<std::string> l;
+        if (of != lib.paths.g) l.push_back(fmt(T("Es un mod de %s. Cambia de juego en el Menú (−) para activarlo."), of->title));
         for (auto& m : lib.mods) if (toLower(m.repo) == toLower(repo)) {
             l.push_back(m.title);
             l.push_back(m.enabled ? T("Ya estaba activado: pulsa + en la lista para aplicar la versión nueva.") : T("Actívalo en la lista con A y pulsa + para aplicarlo."));
@@ -695,7 +720,8 @@ void App::drawCatalog() {
 void App::header(int tab) {
 
     canvas.image(logo, 14, 7);
-    canvas.title(100, 24, 38, Text, "OpenKH-NX");
+    canvas.title(100, 12, 38, Text, "OpenKH-NX");
+    canvas.textFit(102, 58, 19, Gold, lib.paths.g->title, 230);
     std::string s; Color bg = Good;
     if (!baseError.empty()) { s = T("Para aplicar, abre con R"); bg = Gold; }
     else if (state == InstallState::Incomplete) { s = T("Compilación incompleta"); bg = Bad; }

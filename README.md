@@ -1,8 +1,8 @@
-# OpenKH-NX 0.8.1
+# OpenKH-NX 0.9.0
 
 By **supersora22**. · [Español](LEEME.md)
 
-An OpenKH mod manager for **Birth by Sleep** (KINGDOM HEARTS HD 1.5+2.5 ReMIX, native Switch version).
+An OpenKH mod manager for **Kingdom Hearts**, **Kingdom Hearts II** and **Birth by Sleep** (KINGDOM HEARTS HD 1.5+2.5 ReMIX, native Switch version).
 It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on the console itself.
 
 > Unofficial fan project, not affiliated with or endorsed by Square Enix, Disney or Nintendo.
@@ -15,17 +15,20 @@ It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on t
 1. Download `openkh-nx.nro` from [Releases](https://github.com/supersora22/OpenKH-NX/releases) and copy it to `/switch/openkh-nx/` on the SD card. The app creates the other folders.
 2. Hold **R** on the KINGDOM HEARTS icon until the homebrew menu appears, and open OpenKH-NX.
    The first time it asks "Read the collection's files?". If you accept, close everything and open it again the same way.
-3. Get some mods, in any of these ways:
+3. Choose the game in `−` > Game. Its name is always shown under the app's title.
+4. Get some mods, in any of these ways:
    - In the Download tab (`ZL`/`ZR`), straight from GitHub.
-   - Copy them to `/switch/openkh-nx/install/` as `.zip` or `.bbspcpatch`, then use `−` > Install mods from .zip.
-   - Copy them already unzipped to `/switch/openkh-nx/mods/bbs/<mod>/`.
-4. Turn mods on with `A`, sort them with `L`/`R` and press `+` to build.
-5. Leave the app and start the game normally, without holding R.
+   - Copy them to `/switch/openkh-nx/install/` as `.zip`, `.bbspcpatch`, `.kh1pcpatch` or `.kh2pcpatch`, then use `−` > Install mods from .zip.
+   - Copy them already unzipped to `/switch/openkh-nx/mods/bbs/<mod>/`, `mods/kh1/<mod>/` or `mods/kh2/<mod>/`.
+5. Turn mods on with `A`, sort them with `L`/`R` and press `+` to build.
+6. Leave the app and start the game normally, without holding R.
 
 You need to open the app with R every time you want to apply changes with `+`. Playing and downloading mods don't need it.
 If you change mods often, turn on `−` > Settings > Keep the originals, and you will be able to apply them from the Album too.
 
-**Don't hold R when entering Birth by Sleep from the collection's own menu:** it can hang the console.
+Each game has its own mods, profiles and list, and applying one doesn't touch the others.
+
+**Don't hold R when entering a game from the collection's own menu:** it can hang the console.
 
 If two mods change the same file, the one higher in the list wins, as on PC. The app marks the mod that loses something with
 "Conflict"; `X` shows which files they are and who wins.
@@ -62,7 +65,7 @@ Whatever you change in the Mods tab is saved only in the active profile. The gam
 A mod is a public repository with this layout (the same as OpenKH, plus `atmosphere`):
 
 ```
-mod.yml          title, author, description, game: bbs and assets
+mod.yml          title, author, description, game: bbs, kh1 or kh2, and assets
 icon.png         optional
 preview.png      optional
 assets/...       the files mod.yml refers to
@@ -76,21 +79,39 @@ atmosphere/      optional, Switch only
   the catalogue in its main branch and one mod in each of the others. In the catalogue: `{ "repo": "your-user/switch-mods@my-mod" }`.
 - "Look for updates" compares the latest commit.
 - GitHub doesn't accept files over 100 MB, and Git LFS files aren't included in the download.
-- Don't upload `bbs_*.hed/.pkg`: list the files in `mod.yml`.
+- Don't upload `bbs_*`, `kh1_*` or `kh2_*` `.hed/.pkg` files: list the files in `mod.yml`.
+- If you have too many files to list, leave `assets` out and put them in package folders next to `mod.yml`
+  (`kh1_first/remastered/...`, `bbs_first/original/...`). This only works in OpenKH-NX, not on PC.
+- The `atmosphere` folder uses `010090C022978001` for Kingdom Hearts, `010090C022978003` for Kingdom Hearts II and `010090C022978004` for Birth by Sleep.
 - In `atmosphere`, only this collection's `exefs` and `romfs` and `exefs_patches/<name>/*.ips` are accepted.
 - `.txt`, `.ini`, `.cfg`, `.json` and `.toml` files in `romfs` are treated as settings: if the user changes them, they are kept.
 
-Anyone can install your mod by typing `user/repository`. To have your own list, create a repository with a
+### Getting your mod listed
+
+Add the topic **`openkhnx-mod`** to your repository (on its GitHub page: the gear next to **About** > **Topics**), and the app
+shows it in the Download tab. It can take GitHub a few minutes.
+
+- The repository must be public, with `mod.yml` at the root and `game: bbs`, `game: kh1` or `game: kh2` in it.
+- You can add the topic `bbs`, `kh1` or `kh2` too: the list loads faster.
+- Only use it for mods that work on Switch. If yours is also for PC, keep `openkh-mod` too.
+- If your main branch is the PC version, put the Switch one in a branch called **`nswitch-mod`**, with its own `mod.yml` at the root.
+  When that branch exists, the app shows and installs it instead of the main one.
+
+Mods with the topic are published by their authors and nobody reviews them. Install only what you trust.
+
+Anyone can also install your mod by typing `user/repository`. To have your own list, create a repository with a
 `downloadable-mods.json`:
 
 ```json
-{ "mods": { "bbs": [ { "repo": "your-user/your-mod" } ] } }
+{ "mods": { "bbs": [ { "repo": "your-user/your-mod" } ], "kh1": [ { "repo": "your-user/your-kh1-mod" } ], "kh2": [ { "repo": "your-user/your-kh2-mod" } ] } }
 ```
 
-and add it in the app in Download > Add a catalogue (it is saved in `/switch/openkh-nx/catalogs.txt`).
+A list can also hide repositories that use the topic: `"hidden": [ "user/repository" ]`, next to `mods`.
+
+Add it in the app in Download > Add a catalogue (it is saved in `/switch/openkh-nx/catalogs.txt`).
 The app comes with [nswitch-kh-mods](https://github.com/supersora22/nswitch-kh-mods), a list of mods that work on Switch. You can submit yours there.
 
-## For modders: new .arc files
+## For modders: new .arc files (Birth by Sleep)
 
 If you only change textures or files that already exist in the game, you don't need this.
 
@@ -110,19 +131,20 @@ You don't need to extract anything to use mods: the app reads the game directly.
 `−` > Extract game files opens a browser. `A` enters a folder, `X` extracts the selection
 (a file, a folder or everything) and `Y` includes or leaves out the HD textures.
 
-Files are saved uncompressed in `/switch/openkh-nx/extracted/bbs/original` and `.../remastered`, with the same
-layout OpenKH uses on PC. Extracting everything takes about 9.6 GB and 53,000 files. You can cancel and carry on another day.
+Files are saved uncompressed in `/switch/openkh-nx/extracted/<game>/original` and `.../remastered`, with the same
+layout OpenKH uses on PC. Extracting all of Birth by Sleep takes about 9.6 GB and 53,000 files. You can cancel and carry on another day.
 
 ## What it writes
 
-- **The built mods:** only `bbs_first.hed` and `bbs_first.pkg`, in `/atmosphere/contents/010090C022978004/romfs/`.
-  If you already had a `bbs_first` installed by hand, it is kept in `/switch/openkh-nx/previous/`, your mods go
+- **The built mods:** only the game's first package: `bbs_first` in `/atmosphere/contents/010090C022978004/romfs/`, `kh1_first` in
+  `/atmosphere/contents/010090C022978001/romfs/`, or `kh2_first` in `/atmosphere/contents/010090C022978003/romfs/`. If you already had one installed by hand, it is kept in the app's `previous` folder, your mods go
   on top of it, and "Remove all mods" puts it back.
 - **Each mod's `atmosphere` files:** they are copied to their place. If there was already another file there, it is kept and put back when you remove the mod.
+- **Each game's data:** the profiles, state and backups of Kingdom Hearts and Kingdom Hearts II are in `/switch/openkh-nx/juegos/kh1/` and `kh2/`. Birth by Sleep keeps using `/switch/openkh-nx/`.
 - **The originals:** with "Keep the originals" on (it is off by default), only the original files your mods use are copied to
   `/switch/openkh-nx/base/usados/`, usually a few MB. It will ask for R again for a mod that uses other files.
   Turning the option off deletes them.
-- **The read permission:** it adds Birth by Sleep to the list of programs homebrew can read, inside `/atmosphere/hbl.nsp`.
+- **The read permission:** it adds the games of the collection to the list of programs homebrew can read, inside `/atmosphere/hbl.nsp`.
   It applies to all your homebrew. The original is kept in `/switch/openkh-nx/hbl-original.nsp`, and you can undo it in
   `−` > Settings > Remove the read permission. Updating Atmosphère removes it, and the app will ask again.
   If the homebrew menu ever stops opening, use a PC to copy `hbl-original.nsp` over `/atmosphere/hbl.nsp`.
@@ -132,12 +154,14 @@ layout OpenKH uses on PC. Extracting everything takes about 9.6 GB and 53,000 fi
 
 | | |
 |---|---|
-| `copy` (including `type: internal`), `bbsarc`, `multi`, `required`, `platform`, `game` | Yes |
+| `copy` (including `type: internal`), `bbsarc` (BBS), `kh1ardresource` (KH1), `multi`, `required`, `platform`, `game` | Yes |
 | `remastered/...`, `raw/...`, collections with options | Yes |
-| Patches with `bbs_first/original/...` folders | Yes |
+| Patches with `bbs_first/original/...`, `kh1_first/original/...` or `kh2_first/original/...` folders | Yes |
 | Mods with an `atmosphere` folder (`subsdk`, `.ips`, `romfs`) | Yes |
 | PC Lua scripts and DLLs | No: skipped with a warning |
-| `binarc`, `listpatch`, `kh2msg` and the other KH1/KH2 methods | No: skipped with a warning |
+| `binarc`, `kh2msg` (not in Japanese), `imgd`, `imgz`, `fac` (KH2) | Yes |
+| `listpatch` (KH2): `trsr`, `item`, `fmlv`, `lvup`, `bons`, `atkp`, `lvpm`, `objentry`, `plrp`, `cmd`, `enmp`, `sklt`, `przt`, `magc`, `btlv`, `vtbl`, `limt`, `memt`, `fmab`, `prty` | Yes |
+| `areadatascript`, `spawnpoint`, `bdscript`, `synthpatch` and other tables (KH2) | No: skipped with a warning |
 | Private repositories and Git LFS | No |
 
 ## Building

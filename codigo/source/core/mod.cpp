@@ -1,43 +1,11 @@
 #include "mod.h"
+#include "yamldoc.h"
 #include <algorithm>
 #include <cstring>
-#include <yaml.h>
 
 namespace {
-struct Doc {
-    yaml_parser_t p; yaml_document_t d; bool ok = false;
-    explicit Doc(const Bytes& b) {
-        if (!yaml_parser_initialize(&p)) throw Error(T("Sin memoria"));
-        yaml_parser_set_input_string(&p, b.data(), b.size());
-        ok = yaml_parser_load(&p, &d);
-        if (!ok) {
-            std::string e = fmt(T("mod.yml mal escrito, línea %d: %s"), (int)p.problem_mark.line + 1, p.problem ? p.problem : "error");
-            yaml_parser_delete(&p);
-            throw Error(e);
-        }
-    }
-    ~Doc() { yaml_document_delete(&d); yaml_parser_delete(&p); }
-    yaml_node_t* root() { return yaml_document_get_root_node(&d); }
-    yaml_node_t* get(yaml_node_t* m, const char* key) {
-        if (!m || m->type != YAML_MAPPING_NODE) return nullptr;
-        for (auto* q = m->data.mapping.pairs.start; q < m->data.mapping.pairs.top; q++) {
-            auto* k = yaml_document_get_node(&d, q->key);
-            if (k && k->type == YAML_SCALAR_NODE && !strcmp((char*)k->data.scalar.value, key)) return yaml_document_get_node(&d, q->value);
-        }
-        return nullptr;
-    }
-    std::string text(yaml_node_t* n) {
-        if (!n || n->type != YAML_SCALAR_NODE) return "";
-        std::string s((char*)n->data.scalar.value, n->data.scalar.length);
-        if (n->data.scalar.style == YAML_PLAIN_SCALAR_STYLE && (s == "~" || s == "null")) return "";
-        return s;
-    }
-    std::string str(yaml_node_t* m, const char* k) { return text(get(m, k)); }
-    bool flag(yaml_node_t* m, const char* k) { std::string s = toLower(str(m, k)); return s == "true" || s == "yes" || s == "on"; }
-    template <class F> void each(yaml_node_t* n, F f) {
-        if (!n || n->type != YAML_SEQUENCE_NODE) return;
-        for (auto* i = n->data.sequence.items.start; i < n->data.sequence.items.top; i++) f(yaml_document_get_node(&d, *i));
-    }
+struct Doc : YamlDoc {
+    explicit Doc(const Bytes& b) : YamlDoc(b, "mod.yml") {}
     AssetFile asset(yaml_node_t* n, int depth = 0) {
         AssetFile a;
         if (depth > 8) throw Error(T("mod.yml: demasiados niveles de 'source'"));
@@ -46,6 +14,11 @@ struct Doc {
         a.platform = toLower(str(n, "platform"));
         a.type = toLower(str(n, "type"));
         a.game = toLower(str(n, "game"));
+        a.language = toLower(str(n, "language"));
+        a.index = atoi(str(n, "index").c_str());
+        std::string set = toLower(str(n, "motionsetType"));
+        a.motionset = set == "player" ? 1 : set == "raw" ? 2 : atoi(set.c_str());
+        a.swizzled = flag(n, "isSwizzled");
         a.required = flag(n, "required");
         a.collectionOptional = flag(n, "collectionOptional");
         each(get(n, "multi"), [&](yaml_node_t* m) { std::string s = normPath(str(m, "name")); if (!s.empty()) a.multi.push_back(s); });
@@ -54,14 +27,16 @@ struct Doc {
     }
 };
 
-const char* const Pkgs[] = {"bbs_first", "bbs_second", "bbs_third", "bbs_fourth"};
-
 void loadPcPatch(Mod& m) {
     m.isPcPatch = true;
-    m.game = "bbs";
+    // El juego lo dice el nombre de sus carpetas
+    const Game* of = m.target;
+    auto uses = [&](const Game& g) { for (auto pk : g.packages) if (dirExists(m.path + "/" + pk)) return true; return false; };
+    if (!uses(*of)) for (auto& g : games()) if (uses(g)) { of = &g; break; }
+    m.game = of->id;
     m.title = m.id.substr(m.id.rfind('/') + 1);
     m.description = T("Parche con estructura de paquete (original/remastered).");
-    for (auto pk : Pkgs)
+    for (auto pk : of->packages)
         for (const char* kind : {"original", "remastered", "raw"}) {
             std::string sub = std::string(pk) + "/" + kind;
             if (!dirExists(m.path + "/" + sub)) continue;
@@ -79,32 +54,35 @@ void loadPcPatch(Mod& m) {
 }
 }
 
-bool Mod::forBbs() const {
-    if (isCollection) { for (auto& g : collectionGames) if (g == "bbs") return true; return false; }
+bool Mod::fits() const {
+    if (isCollection) { for (auto& g : collectionGames) if (g == target->id) return true; return false; }
     // como en OpenKH: un mod sin 'game' (o con uno desconocido) sirve para cualquiera
-    return !(game == "kh1" || game == "kh2" || game == "recom" || game == "kh3d");
+    for (const char* g : {"kh1", "kh2", "bbs", "recom", "kh3d"}) if (game == g) return game == target->id;
+    return true;
 }
-bool isForeignMethod(const std::string& m) {
-    for (const char* s : {"bar", "binarc", "imd", "imgd", "imz", "imgz", "fac", "kh2msg", "areadatascript",
-                          "kh1ardresource", "bdscript", "spawnpoint", "listpatch", "synthpatch"})
+bool isForeignMethod(const std::string& m, const Game& g) {
+    if (m == "bbsarc") return strcmp(g.id, "bbs");
+    if (m == "kh1ardresource") return strcmp(g.id, "kh1");
+    for (const char* s : {"bar", "binarc", "imd", "imgd", "imz", "imgz", "fac", "kh2msg", "listpatch"}) if (m == s) return strcmp(g.id, "kh2");
+    for (const char* s : {"areadatascript", "bdscript", "spawnpoint", "synthpatch"})
         if (m == s) return true;
     return false;
 }
 bool isScript(const std::string& n) { return startsWith(n, "scripts/") || startsWith(n, "dlls/"); }
 
-static bool anyForeign(const AssetFile& a) {
-    if (isForeignMethod(a.method)) return true;
-    for (auto& s : a.source) if (anyForeign(s)) return true;
+static bool anyForeign(const AssetFile& a, const Game& g) {
+    if (isForeignMethod(a.method, g)) return true;
+    for (auto& s : a.source) if (anyForeign(s, g)) return true;
     return false;
 }
 std::vector<std::string> Mod::notes() const {
     std::vector<std::string> r;
     if (!error.empty()) { r.push_back(error); return r; }
-    if (!forBbs()) r.push_back(T("Este mod es de otro juego y no se aplicará."));
+    if (!fits()) r.push_back(T("Este mod es de otro juego y no se aplicará."));
     int scripts = 0, foreign = 0;
-    for (auto& a : assets) { scripts += isScript(a.name); foreign += anyForeign(a); }
+    for (auto& a : assets) { scripts += isScript(a.name); foreign += anyForeign(a, *target); }
     if (scripts) r.push_back(fmt(T("Lleva %d archivo(s) Lua/DLL de PC: en Switch no funcionan y se omiten."), scripts));
-    if (foreign) r.push_back(fmt(T("%d archivo(s) usan métodos de KH1/KH2 y se omiten."), foreign));
+    if (foreign) r.push_back(fmt(T("%d archivo(s) usan métodos que la app no admite y se omiten."), foreign));
     int code = 0;
     for (auto& l : loose) code += l.find("/exefs") != std::string::npos;
     if (code) r.push_back(T("Lleva código que se ejecuta con el juego. Instálalo solo si te fías de su autor."));
@@ -113,10 +91,14 @@ std::vector<std::string> Mod::notes() const {
     return r;
 }
 
+std::vector<std::string> packageFolders() {
+    std::vector<std::string> r{"atmosphere"};
+    for (auto& g : games()) r.insert(r.end(), g.packages.begin(), g.packages.end());
+    return r;
+}
 bool isModFolder(const std::string& p) {
     if (fileExists(p + "/mod.yml")) return true;
-    for (auto k : Pkgs) if (dirExists(p + "/" + k)) return true;
-    if (dirExists(p + "/atmosphere")) return true;
+    for (auto& k : packageFolders()) if (dirExists(p + "/" + k)) return true;
     return false;
 }
 
@@ -149,17 +131,29 @@ bool looseAllowed(const std::string& path) {
     std::string r = p.substr(37);
     if (startsWith(r, "exefs/")) return r.find('/', 6) == std::string::npos;
     if (!startsWith(r, "romfs/")) return false;
-    return !(startsWith(r, "romfs/bbs_") && (endsWith(r, ".hed") || endsWith(r, ".pkg")));  // eso va en mod.yml
+    if (!endsWith(r, ".hed") && !endsWith(r, ".pkg")) return true;
+    for (const char* k : {"romfs/bbs_", "romfs/kh1_", "romfs/kh2_"}) if (startsWith(r, k)) return false;     // eso va en mod.yml
+    return true;
 }
 
-Mod loadMod(const std::string& path, const std::string& id) {
+Mod loadMod(const std::string& path, const std::string& id, const Game& g) {
     Mod m;
+    m.target = &g;
     m.id = id; m.path = path; m.title = id;
     auto src = readLines(path + "/" + SourceFile);
     if (src.size() >= 2) { m.repo = src[0]; m.commit = src[1]; }
     try {
-        if (fileExists(path + "/mod.yml")) fill(m, readFile(path + "/mod.yml"));
-        else loadPcPatch(m);
+        if (fileExists(path + "/mod.yml")) {
+            fill(m, readFile(path + "/mod.yml"));
+            // Un mod.yml sin 'assets' solo pone la ficha: los archivos salen de las carpetas de paquete
+            if (m.assets.empty() && !m.isCollection) {
+                Mod card = m;
+                loadPcPatch(m);
+                m.title = card.title;
+                m.description = card.description;
+                if (!card.game.empty() || m.assets.empty()) m.game = card.game;
+            }
+        } else loadPcPatch(m);
         std::vector<std::string> l;
         if (dirExists(path + "/atmosphere")) listFilesRecursive(path + "/atmosphere", "", l);
         for (auto& f : l) (looseAllowed("atmosphere/" + f) ? m.loose : m.rejected).push_back("atmosphere/" + f);

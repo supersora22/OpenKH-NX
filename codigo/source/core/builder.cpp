@@ -1,19 +1,20 @@
 #include "builder.h"
 #include "hbl.h"
 #include "bbs.h"
+#include "kh1.h"
+#include "kh2.h"
 #include "zip.h"
 #include <algorithm>
 #include <cstring>
 #include <unistd.h>
 
-static const char* const PkgNames[4] = {"bbs_first", "bbs_second", "bbs_third", "bbs_fourth"};
 static const int64_t MaxPkg = 0xFFF00000;   // limite de FAT32
 
 // ---------------------------------------------------------------- biblioteca
 
 void Library::prepareFolders() {
     for (auto& d : {paths.mods(), paths.install(), paths.base(), paths.profiles()}) mkdirs(d);
-    gameClean = !paths.game.empty() && !fileExists(paths.contents + "/bbs_first.hed") && !fileExists(paths.contents + "/bbs_first.pkg");
+    gameClean = !paths.game.empty() && !fileExists(paths.firstHed()) && !fileExists(paths.firstPkg());
     if (!keepOriginals()) removeTree(paths.kept());
     dropCopies();
 }
@@ -22,13 +23,13 @@ void Library::load() {
     mods.clear();
     optional.clear();
     std::vector<Mod> found;
-    // mods/bbs/<mod> o, como en OpenKH, mods/bbs/<autor>/<mod>
+    // mods/<juego>/<mod> o, como en OpenKH, mods/<juego>/<autor>/<mod>
     for (auto& a : listDir(paths.mods())) {
         if (!a.isDir) continue;
         std::string p = paths.mods() + "/" + a.name;
-        if (isModFolder(p)) { found.push_back(loadMod(p, a.name)); continue; }
+        if (isModFolder(p)) { found.push_back(loadMod(p, a.name, *paths.g)); continue; }
         for (auto& b : listDir(p))
-            if (b.isDir && isModFolder(p + "/" + b.name)) found.push_back(loadMod(p + "/" + b.name, a.name + "/" + b.name));
+            if (b.isDir && isModFolder(p + "/" + b.name)) found.push_back(loadMod(p + "/" + b.name, a.name + "/" + b.name, *paths.g));
     }
     missing.clear();
 
@@ -153,7 +154,7 @@ State readState(const std::string& p) {
     if (l.size() >= 3) { s.hed = l[0]; s.base = l[1]; s.baseSize = atoll(l[2].c_str()); s.ok = true; }
     return s;
 }
-std::string fileMd5(const std::string& p) { Bytes b = readFile(p); return hex(md5(b.data(), b.size())); }
+std::string fileMd5(const std::string& p) { return hex(md5File(p)); }
 
 void copyRange(File& in, File& out, int64_t n, const std::function<void(int64_t)>& tick) {
     Bytes buf(4 << 20);
@@ -168,7 +169,7 @@ void copyRange(File& in, File& out, int64_t n, const std::function<void(int64_t)
 }
 
 InstallState Library::installState() const {
-    std::string h = paths.contents + "/bbs_first.hed", p = paths.contents + "/bbs_first.pkg";
+    std::string h = paths.firstHed(), p = paths.firstPkg();
     State s = readState(paths.state());
     if (!fileExists(h)) return s.ok && fileExists(p) ? InstallState::Incomplete : InstallState::None;
     if (!s.ok || fileMd5(h) != s.hed) return InstallState::Foreign;
@@ -197,14 +198,14 @@ bool Library::upToDate() const {
 
 void Library::adoptForeign() {
     if (installState() != InstallState::Foreign) return;
-    std::string dir = paths.previous();
+    const std::string dir = paths.previous(), hed = std::string("/") + paths.g->first() + ".hed", pkg = std::string("/") + paths.g->first() + ".pkg";
     mkdirs(dir);
     if (hasPrevious()) {    // se guarda tambien la copia anterior, por si acaso
         mkdirs(dir + "/old");
-        for (const char* e : {"/bbs_first.pkg", "/bbs_first.hed"}) if (fileExists(dir + e)) moveFile(dir + e, dir + "/old" + e);
+        for (auto& e : {pkg, hed}) if (fileExists(dir + e)) moveFile(dir + e, dir + "/old" + e);
     }
-    moveFile(paths.contents + "/bbs_first.hed", dir + "/bbs_first.hed");
-    moveFile(paths.contents + "/bbs_first.pkg", dir + "/bbs_first.pkg");
+    moveFile(paths.contents + hed, dir + hed);
+    moveFile(paths.contents + pkg, dir + pkg);
     remove(paths.state().c_str());
 }
 
@@ -220,15 +221,15 @@ void replaceChecked(const std::string& p, const Bytes& b) {
     moveFile(t, p);
 }
 
-// Quita la copia del bbs_first original que guardaban las versiones 0.6.7 a 0.7.1, si ya no hace falta.
-// Si estan los cuatro paquetes es que los puso el usuario, y no se tocan.
+// Quita la copia del primer paquete original que guardaban las versiones 0.6.7 a 0.7.1, si ya no hace falta.
+// Si estan todos los paquetes es que los puso el usuario, y no se tocan.
 void Library::dropCopies() {
-    std::string o = paths.base() + "/bbs_first";
+    std::string o = paths.base() + "/" + paths.g->first();
     if (!fileExists(o + ".hed") && !fileExists(o + ".pkg")) return;
     if (keepOriginals() && installState() != InstallState::Ours) return;       // es lo que queda tras quitar los mods
-    for (int i = 1; i < 4; i++) if (fileExists(paths.base() + "/" + PkgNames[i] + ".pkg")) return;
+    for (size_t i = 1; i < paths.g->packages.size(); i++) if (fileExists(paths.base() + "/" + paths.g->packages[i] + ".pkg")) return;
     State s = readState(paths.state());
-    if (installState() == InstallState::Ours && fileExists(o + ".hed") && fileMd5(o + ".hed") == s.base && fileSize(paths.contents + "/bbs_first.pkg") >= s.baseSize)
+    if (installState() == InstallState::Ours && fileExists(o + ".hed") && fileMd5(o + ".hed") == s.base && fileSize(paths.firstPkg()) >= s.baseSize)
         replaceChecked(paths.original(), readFile(o + ".hed"));
     else if (!gameClean && !hasPrevious()) return;
     remove((o + ".hed").c_str());
@@ -238,13 +239,13 @@ void Library::dropCopies() {
 std::pair<std::string, std::string> Library::locate(const char* pk) const {
     std::vector<std::pair<std::string, std::string>> c;
     std::string n = std::string("/") + pk;
-    if (!strcmp(pk, "bbs_first")) c.push_back({paths.previous() + n, "mod instalado a mano"});
+    if (!strcmp(pk, paths.g->first())) c.push_back({paths.previous() + n, "mod instalado a mano"});
     else c.push_back({paths.contents + n, "mod instalado a mano"});
     c.push_back({paths.base() + n, "copia en la SD"});
     if (!paths.game.empty()) c.insert(c.end() - (gameClean ? 1 : 0), {paths.game + n, "juego"});
     // Con nuestros mods puestos, el juego se lee ya modificado: el original esta al principio del paquete instalado
     auto own = [&] {
-        if (strcmp(pk, "bbs_first") || gameClean) return false;
+        if (strcmp(pk, paths.g->first()) || gameClean) return false;
         State s = readState(paths.state());
         return s.ok && fileExists(paths.original()) && fileMd5(paths.original()) == s.base && fileSize(paths.contents + n + ".pkg") >= s.baseSize;
     };
@@ -253,17 +254,17 @@ std::pair<std::string, std::string> Library::locate(const char* pk) const {
         if (fileExists(x.first + ".hed") && fileExists(x.first + ".pkg")) return x;
     }
     if (own()) return {paths.contents + n, Own};
-    if (strcmp(pk, "bbs_first") && keepOriginals() && fileExists(paths.kept() + n + ".hed")) return {paths.kept() + n, Kept};
+    if (strcmp(pk, paths.g->first()) && keepOriginals() && fileExists(paths.kept() + n + ".hed")) return {paths.kept() + n, Kept};
     return {"", ""};
 }
 
 std::string Library::describeBase() {
     std::string s, missing;
     std::set<std::string> from;
-    for (auto pk : PkgNames) {
+    for (auto pk : paths.g->packages) {
         auto l = locate(pk);
         // Todavía sin apartar: lo hara el siguiente build
-        if (!strcmp(pk, "bbs_first") && installState() == InstallState::Foreign) l = {"x", "mod instalado a mano"};
+        if (!strcmp(pk, paths.g->first()) && installState() == InstallState::Foreign) l = {"x", "mod instalado a mano"};
         if (l.first.empty()) missing += (missing.empty() ? "" : ", ") + std::string(pk);
         else from.insert(T(l.second == Own ? "juego" : l.second.c_str()));
     }
@@ -274,7 +275,7 @@ std::string Library::describeBase() {
 
 std::vector<std::unique_ptr<Package>> Library::openBase() {
     std::vector<std::unique_ptr<Package>> r;
-    for (auto pk : PkgNames) {
+    for (auto pk : paths.g->packages) {
         auto l = locate(pk);
         if (l.first.empty())
             throw Error(T("No puedo leer el juego. Pulsa + en la lista de mods para ver cómo arreglarlo."));
@@ -320,10 +321,10 @@ std::vector<Conflict> Library::conflicts() const {
     };
     for (size_t i = mods.size(); i-- > 0;) {        // de menos a mas prioridad, como al compilar
         const Mod* m = &mods[i];
-        if (!m->enabled || !m->error.empty() || !m->forBbs()) continue;
+        if (!m->enabled || !m->error.empty() || !m->fits()) continue;
         for (auto& a : m->assets) {
-            if ((!a.game.empty() && a.game != "bbs") || a.platform == "ps2" || (a.collectionOptional && !optionalOn(*m, a.name))) continue;
-            if (isForeignMethod(a.method)) continue;
+            if ((!a.game.empty() && a.game != paths.g->id) || a.platform == "ps2" || (a.collectionOptional && !optionalOn(*m, a.name))) continue;
+            if (isForeignMethod(a.method, *paths.g)) continue;
             std::vector<std::string> names = a.multi;
             names.insert(names.begin(), a.name);
             std::string src = a.source.empty() || a.source[0].type == "internal" ? "" : m->path + "/" + a.source[0].name;
@@ -331,6 +332,20 @@ std::vector<Conflict> Library::conflicts() const {
                 if (n.empty() || isScript(n)) continue;
                 if (startsWith(n, "remastered/")) { put(m, hdKey(n), src, n); continue; }
                 std::string g = startsWith(n, "raw/") ? n.substr(4) : n;
+                if (a.method == "kh2msg" || a.method == "listpatch") continue;       // se suman a lo que cambien otros
+                if (a.method == "binarc" || a.method == "bar") {
+                    for (auto& s : a.source) if (s.method != "kh2msg" && s.method != "listpatch" && s.method != "binarc" && s.method != "bar") {
+                        std::string part = s.name.empty() ? fmt("%d", s.index) : s.name;
+                        put(m, g + "|" + part + "." + s.type, s.source.empty() ? "" : m->path + "/" + s.source[0].name, g + " > " + part + " (" + s.type + ")");
+                    }
+                    continue;
+                }
+                if (a.method == "kh1ardresource") {      // cada hueco de la lista de recursos es una parte
+                    for (auto& s : a.source) try {
+                        for (auto& x : readIndexedNames(readFile(m->path + "/" + s.name))) put(m, g + fmt("|%d", x.first), "", g + fmt(" > %d", x.first));
+                    } catch (const std::exception&) {}      // ya avisará al aplicar
+                    continue;
+                }
                 if (a.method == "bbsarc") {
                     for (auto& s : a.source) put(m, g + "|" + s.name, s.source.empty() ? "" : m->path + "/" + s.source[0].name, g + " > " + s.name);
                     continue;
@@ -383,7 +398,7 @@ public:
     bool apply(const Mod& m) {
         int used = 0;
         for (auto& a : m.assets) {
-            if (!a.game.empty() && a.game != "bbs") continue;
+            if (!a.game.empty() && a.game != lib.paths.g->id) continue;
             if (a.collectionOptional && !lib.optionalOn(m, a.name)) continue;
             if (a.platform == "ps2") continue;
             std::vector<std::string> names = a.multi;
@@ -406,7 +421,9 @@ private:
 
     std::string sourcePath(const Mod& m, const AssetFile& a) {
         if (a.source.empty()) throw Error(T("no tiene 'source'"));
-        const std::string& n = a.source[0].name;
+        return own(m, a.source[0].name);
+    }
+    std::string own(const Mod& m, const std::string& n) {
         if (!safeRelative(n)) throw Error(T("ruta no permitida: ") + n);
         std::string p = m.path + "/" + n;
         if (!fileExists(p)) throw Error(T("el mod no contiene ") + n);
@@ -442,7 +459,52 @@ private:
             }
             return writeArc(es);
         }
-        if (isForeignMethod(a.method)) throw Error(T("el método '") + a.method + T("' no es de Birth by Sleep"));
+        if (a.method == "kh1ardresource") {
+            Bytes b = in;
+            for (auto& s : a.source) {
+                patchArdNames(b, readIndexedNames(readFile(own(m, s.name))));
+            }
+            return b;
+        }
+        if (a.method == "binarc" || a.method == "bar") {
+            Bar bar;
+            if (isBar(in)) bar = readBar(in); else bar.motionset = a.motionset;
+            for (auto& s : a.source) {
+                int type = barType(s.type);
+                if (type < 0) throw Error(T("tipo de BAR desconocido: ") + s.type);
+                size_t i = bar.entries.size();
+                if (!s.name.empty()) { for (i = 0; i < bar.entries.size(); i++) if (bar.entries[i].name == s.name && bar.entries[i].type == type) break; }
+                else if (s.index >= 0 && s.index < (int)bar.entries.size()) i = s.index;
+                if (i == bar.entries.size()) { BarEntry e; e.name = s.name; e.type = type; bar.entries.push_back(e); }
+                bar.entries[i].data = patch(m, s, bar.entries[i].data);
+            }
+            return writeBar(bar);
+        }
+        if (a.method == "kh2msg") {
+            Bytes b = in;
+            for (auto& s : a.source) b = patchMessages(b, readFile(own(m, s.name)), s.language);
+            return b;
+        }
+        if (a.method == "listpatch") {
+            Bytes b = in;
+            for (auto& s : a.source) {
+                if (!knownList(s.type)) throw Error(T("tabla no admitida: ") + s.type);
+                b = patchList(b, s.type, readFile(own(m, s.name)));
+            }
+            return b;
+        }
+        if (a.method == "imd" || a.method == "imgd") return makeImgd(readFile(sourcePath(m, a)), !a.source.empty() && a.source[0].swizzled);
+        if (a.method == "imz" || a.method == "imgz") {
+            std::vector<std::pair<int, Bytes>> v;
+            for (auto& s : a.source) v.push_back({s.index, makeImgd(readFile(own(m, s.name)), s.swizzled)});
+            return patchImgz(in, v);
+        }
+        if (a.method == "fac") {
+            std::vector<Bytes> v;
+            for (auto& s : a.source) v.push_back(makeImgd(readFile(own(m, s.name)), s.swizzled));
+            return joinFac(v);
+        }
+        if (isForeignMethod(a.method, *lib.paths.g)) throw Error(T("la app no admite el método ") + a.method);
         if (!a.source.empty() && a.source[0].type == "internal") return gameData(a.source[0].name);
         return readFile(sourcePath(m, a));      // copy, y lo desconocido tambien (como OpenKH)
     }
@@ -467,10 +529,17 @@ private:
             return true;
         }
         std::string src;
-        if (a.method == "bbsarc") {
-            if (!inGame(name)) throw Error(T("no existe en el juego"));
+        if (a.method == "bbsarc" || a.method == "kh1ardresource" || a.method == "binarc" || a.method == "bar" || a.method == "kh2msg" || a.method == "listpatch" || a.method == "imz" || a.method == "imgz") {
+            if (!inGame(name)) {
+                // En KH2 los mods repiten el archivo para cada idioma y región, y ninguna versión los lleva todos
+                if (!a.multi.empty()) return false;
+                for (const char* r : {"/jp/", "/us/", "/it/", "/sp/", "/gr/", "/fr/", "/fm/", "/uk/"}) if (name.find(r) != std::string::npos && lib.paths.g == findGame("kh2")) return false;
+                throw Error(T("no existe en el juego"));
+            }
             src = store(patch(m, a, current(name)));
-        } else if (isForeignMethod(a.method) || (!a.source.empty() && a.source[0].type == "internal")) {
+        } else if (a.method == "imd" || a.method == "imgd" || a.method == "fac") {
+            src = store(patch(m, a, {}));
+        } else if (isForeignMethod(a.method, *lib.paths.g) || (!a.source.empty() && a.source[0].type == "internal")) {
             src = store(patch(m, a, {}));
         } else src = sourcePath(m, a);
         auto& f = files[name];
@@ -483,9 +552,10 @@ private:
 const std::string* findHd(std::map<std::string, std::string>& hd, const std::string& name, std::string& used) {
     auto it = hd.find(name);
     if (it == hd.end()) for (auto i = hd.begin(); i != hd.end(); ++i) if (toLower(i->first) == toLower(name)) { it = i; break; }
-    if (it == hd.end())     // mismo recurso en otro formato (.png por .dds)
+    auto image = [](const std::string& n) { std::string e = extensionOf(n); return e == ".png" || e == ".dds"; };
+    if (it == hd.end() && image(name))      // la misma textura en otro formato (.png por .dds)
         for (auto i = hd.begin(); i != hd.end(); ++i)
-            if (toLower(stemOf(i->first)) == toLower(stemOf(name)) && i->first.find('/') == name.find('/')) { it = i; break; }
+            if (image(i->first) && toLower(stemOf(i->first)) == toLower(stemOf(name)) && i->first.find('/') == name.find('/')) { it = i; break; }
     if (it == hd.end()) return nullptr;
     used = it->first;
     return &it->second;
@@ -497,7 +567,8 @@ void setName(RemEntry& e, const std::string& n) {
 }
 
 // Construye y escribe un archivo del juego. Devuelve bytes escritos.
-int32_t writeAsset(File& out, int64_t pos, const std::string& name, Replacement& r, Package* pk, const HedEntry* e, int32_t& actual, BuildResult& res) {
+int32_t writeAsset(File& out, int64_t pos, const std::string& name, Replacement& r, Package* pk, const HedEntry* e, int32_t& actual, BuildResult& res, const Game& g) {
+    const bool bbs = !strcmp(g.id, "bbs"), kh2 = !strcmp(g.id, "kh2");
     if (!r.raw.empty() && r.original.empty() && r.hd.empty()) {
         Bytes b = readFile(r.raw);
         actual = rd<int32_t>(b, 0);
@@ -524,8 +595,8 @@ int32_t writeAsset(File& out, int64_t pos, const std::string& name, Replacement&
         now = readFile(r.original);
         if (now.size() > 0x7fffff00) throw Error(T("archivo demasiado grande"));
         Bytes old = e ? a.original() : Bytes();
-        std::vector<TextureSlot> table = takeTextureTable(now);
-        std::vector<int32_t> tex = scanTextures(now);
+        std::vector<TextureSlot> table = bbs ? takeTextureTable(now) : std::vector<TextureSlot>();
+        std::vector<int32_t> tex = bbs ? scanTextures(now) : std::vector<int32_t>();
         if (!table.empty()) {
             // El archivo dice donde va cada textura: manda sobre lo que se pueda deducir
             std::vector<RemEntry> list; std::vector<int> from;
@@ -543,7 +614,46 @@ int32_t writeAsset(File& out, int64_t pos, const std::string& name, Replacement&
         } else if (rem.empty() && !r.hd.empty() && r.hd.size() == tex.size()) {
             // Archivo nuevo con sus texturas HD: el juego las lista por nombre, en orden de aparicion
             for (auto& x : r.hd) { RemEntry n{}; setName(n, x.first); n.originalOffset = tex[rem.size()]; rem.push_back(n); src.push_back(-1); }
-        } else {
+        } else if (kh2) {
+            // Cada recurso sigue a su textura, que se reconoce por el número del final del nombre: -3.dds, US_menu_2ld3.png...
+            std::vector<int32_t> was, slots;
+            try { was = scanKh2(name, old); slots = scanKh2(name, now); } catch (const std::exception&) { was.clear(); slots.clear(); }    // no se entiende: se queda como estaba
+            auto number = [](const std::string& n) {
+                size_t e = n.rfind('.'), p = e;
+                if (e == std::string::npos || n.find('/') != std::string::npos) return -1;
+                while (p && isdigit((uint8_t)n[p - 1])) p--;
+                return p == e || e - p > 6 ? -1 : atoi(n.c_str() + p);
+            };
+            for (size_t i = 0; i < rem.size() && !slots.empty();) {
+                int k = number(rem[i].str());
+                // Lo que el juego añade a la posición (marcas y desplazamientos pequeños) se conserva
+                int32_t extra = k >= 0 && k < (int)was.size() ? rem[i].originalOffset - was[k] : 0;
+                if (k < 0 || k >= (int)was.size() || rem[i].originalOffset == -1 || (extra & 0x1fffffff) > 15) { i++; continue; }
+                if (k >= (int)slots.size() || slots[k] == -1) { rem.erase(rem.begin() + i); src.erase(src.begin() + i); }      // esa textura ya no existe
+                else rem[i++].originalOffset = slots[k] + extra;
+            }
+            // Las que trae el mod y no estaban
+            std::vector<std::string> files;
+            for (auto& x : r.hd) files.push_back(x.first);
+            std::stable_sort(files.begin(), files.end(), [&](auto& a, auto& b) { return number(a) < number(b); });
+            for (auto& f : files) {
+                bool there = false;
+                for (auto& x : rem) there |= hdKey(x.str()) == hdKey(f);
+                if (there || slots.empty()) continue;
+                int k = number(f);
+                RemEntry n{};
+                if (k >= 0 && k < (int)slots.size() && slots[k] != -1) n.originalOffset = slots[k];
+                else if (k < 0 && std::count(slots.begin(), slots.end(), -1)) n.originalOffset = -1;        // un sonido
+                else continue;
+                // Una textura para todos los idiomas sustituye a las que había para cada uno
+                for (size_t i = 0; k >= 0 && i < rem.size();) {
+                    if (number(rem[i].str()) == k && rem[i].originalOffset == n.originalOffset) { rem.erase(rem.begin() + i); src.erase(src.begin() + i); }
+                    else i++;
+                }
+                setName(n, f);
+                rem.push_back(n); src.push_back(-1);
+            }
+        } else if (bbs) {       // en los demás juegos cada recurso conserva su posición, como hace OpenKH
             for (size_t i = 0; i < rem.size();) {
                 int32_t o = remapTexture(old, now, rem[i].originalOffset);
                 if (o < 0) { rem.erase(rem.begin() + i); src.erase(src.begin() + i); }  // esa textura ya no existe
@@ -613,7 +723,7 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
         for (auto& f : c.files) clash += "  " + f + "\n";
     }
     std::vector<const Mod*> on;
-    for (auto& m : mods) if (m.enabled && m.error.empty() && m.forBbs()) on.push_back(&m);
+    for (auto& m : mods) if (m.enabled && m.error.empty() && m.fits()) on.push_back(&m);
     for (auto& m : mods) if (m.enabled && !m.error.empty()) res.warnings.push_back(m.title + ": " + m.error);
     if (on.empty()) { restore(); return res; }
     bool anyAsset = false;
@@ -657,11 +767,11 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
         if (p.apply(*on[i]) || !on[i]->loose.empty()) res.mods++;
         else p.warn(on[i]->title + T(": no aporta ningún archivo que funcione en Switch"));
     }
-    if (p.files.empty()) throw Error(T("Los mods activados no cambian ningún archivo de BBS en Switch."));
+    if (p.files.empty()) throw Error(T("Los mods activados no cambian ningún archivo de este juego en Switch.") + (res.warnings.empty() ? "" : " " + res.warnings[0]));
 
     // 2. Punto de partida: copia integra del pkg original, a la que se añaden los cambios al final
     Package& first = *base[0];
-    std::string pkgOut = paths.contents + "/bbs_first.pkg", hedOut = paths.contents + "/bbs_first.hed";
+    std::string pkgOut = paths.firstPkg(), hedOut = paths.firstHed();
     State st = readState(paths.state());
     bool reuse = !fromScratch && st.ok && st.base == hex(first.hedMd5) && st.baseSize == first.pkgSize && fileSize(pkgOut) >= first.pkgSize;
     std::string target = reuse ? pkgOut : pkgOut + ".tmp";
@@ -697,7 +807,7 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
             Package* pk = nullptr;
             const HedEntry* e = p.find(f.first, &pk);
             HedEntry ne{md5(f.first), pos, 0, 0};
-            try { ne.dataLength = writeAsset(out, pos, f.first, f.second, pk, e, ne.actualLength, res); }
+            try { ne.dataLength = writeAsset(out, pos, f.first, f.second, pk, e, ne.actualLength, res, *paths.g); }
             catch (const std::exception& ex) {
                 p.warn(f.first + ": " + ex.what());
                 out.seek(pos);          // descarta lo que hubiera a medias
@@ -844,10 +954,10 @@ void Library::deploy(const std::vector<const Mod*>& on, BuildResult& res, const 
 void Library::restorePackage() {
     auto s = installState();
     if (s == InstallState::Foreign) return;
-    remove((paths.contents + "/bbs_first.hed").c_str());
+    remove(paths.firstHed().c_str());
     // Si se guardan los originales, el paquete se recorta y se aparta en vez de borrarlo: asi se pueden poner otros mods sin leer el juego
     State st = readState(paths.state());
-    std::string pkg = paths.contents + "/bbs_first.pkg", o = paths.base() + "/bbs_first";
+    std::string pkg = paths.firstPkg(), o = paths.base() + "/" + paths.g->first(), old = paths.previous() + "/" + paths.g->first();
     if (s != InstallState::None && keepOriginals() && !hasPrevious() && !fileExists(o + ".hed") && fileExists(paths.original()) && fileMd5(paths.original()) == st.base && fileSize(pkg) >= st.baseSize) {
         mkdirs(paths.base());
         moveFile(pkg, o + ".pkg");
@@ -858,8 +968,8 @@ void Library::restorePackage() {
     remove(paths.state().c_str());
     if (hasPrevious()) {
         mkdirs(paths.contents);
-        moveFile(paths.previous() + "/bbs_first.pkg", paths.contents + "/bbs_first.pkg");
-        moveFile(paths.previous() + "/bbs_first.hed", paths.contents + "/bbs_first.hed");
+        moveFile(old + ".pkg", pkg);
+        moveFile(old + ".hed", paths.firstHed());
     }
 }
 
@@ -869,7 +979,7 @@ std::vector<std::string> Library::gameFiles(const Mod& m, bool all) const {
         for (auto& s : a.source) { if (s.type == "internal") r.push_back(s.name); inner(s); }
     };
     for (auto& a : m.assets) {
-        if ((!a.game.empty() && a.game != "bbs") || a.platform == "ps2" || (!all && a.collectionOptional && !optionalOn(m, a.name))) continue;
+        if ((!a.game.empty() && a.game != paths.g->id) || a.platform == "ps2" || (!all && a.collectionOptional && !optionalOn(m, a.name))) continue;
         inner(a);
         std::vector<std::string> names = a.multi;
         names.push_back(a.name);
@@ -887,7 +997,7 @@ std::vector<std::string> Library::gameFiles(const Mod& m, bool all) const {
 void Library::keepUsed(std::vector<std::unique_ptr<Package>>& base, const Progress& cb) {
     if (!keepOriginals()) return;
     std::map<Md5, std::pair<Package*, const HedEntry*>> want;
-    for (auto& m : mods) if (m.error.empty() && m.forBbs())
+    for (auto& m : mods) if (m.error.empty() && m.fits())
         for (auto& n : gameFiles(m, true)) {
             Md5 k = md5(n);
             for (auto& p : base) if (auto* e = p->find(k)) { want[k] = {p.get(), e}; break; }
@@ -911,7 +1021,7 @@ void Library::keepUsed(std::vector<std::unique_ptr<Package>>& base, const Progre
         int64_t avail = freeSpace(paths.root);
         if (avail >= 0 && avail < bytes + (512 << 20)) continue;    // con poco sitio se sigue leyendo del juego
         for (size_t k = 0; k < todo.size(); k++) {
-            if (!cb(T("Guardando los originales que usan tus mods"), 0.05f + 0.04f * (i - 1 + (float)k / todo.size()) / 3)) throw Cancelled();
+            if (!cb(T("Guardando los originales que usan tus mods"), 0.05f + 0.04f * (i - 1 + (float)k / todo.size()) / (base.size() - 1))) throw Cancelled();
             p.keep(*todo[k], dir);
         }
         if (!fileExists(hed)) writeFile(hed, now.data(), now.size());
@@ -920,8 +1030,8 @@ void Library::keepUsed(std::vector<std::unique_ptr<Package>>& base, const Progre
 
 int64_t Library::keptSize() const {
     int64_t n = 0;
-    for (int i = 1; i < 4; i++) {
-        std::string d = paths.kept() + "/" + PkgNames[i];
+    for (size_t i = 1; i < paths.g->packages.size(); i++) {
+        std::string d = paths.kept() + "/" + paths.g->packages[i];
         n += std::max<int64_t>(0, fileSize(d + ".hed"));
         for (auto& f : listDir(d)) n += std::max<int64_t>(0, fileSize(d + "/" + f.name));
     }
@@ -944,11 +1054,15 @@ void Library::setKeepOriginals(bool on, const Progress& cb) {
 void Library::extractBase(const Progress& cb) {
     if (paths.game.empty()) throw Error(T("Para esto hay que leer el juego. Abre la app con R sobre el icono de KINGDOM HEARTS."));
     int64_t total = 0, before = 0;
-    for (auto pk : PkgNames) total += std::max<int64_t>(0, fileSize(paths.game + "/" + pk + ".pkg"));
+    for (auto pk : paths.g->packages) {
+        int64_t n = fileSize(paths.game + "/" + pk + ".pkg");
+        if (n > MaxPkg) throw Error(T("Un paquete de este juego pasa de 4 GB y no cabe en una tarjeta en FAT32. Usa Menú > Ajustes > Guardar los originales."));
+        total += std::max<int64_t>(0, n);
+    }
     int64_t avail = freeSpace(paths.root);
     if (avail >= 0 && avail < total + (64 << 20)) throw Error(fmt(T("Hacen falta %d MB libres en la SD."), (int)(total >> 20)));
     State st = readState(paths.state());
-    for (auto pk : PkgNames) {
+    for (auto pk : paths.g->packages) {
         std::string g = paths.game + "/" + pk, o = paths.base() + "/" + pk;
         Bytes h = readFile(g + ".hed");
         bool ours = st.ok && hex(md5(h.data(), h.size())) == st.hed;
@@ -970,29 +1084,39 @@ void Library::extractBase(const Progress& cb) {
 
 // ---------------------------------------------------------------- permiso de lectura
 
-static const uint64_t BbsProgram = 0x010090C022978004;
+// De una vez para los cuatro juegos de la colección: así no hay que volver a tocar el cargador al añadir otro
+static const std::vector<uint64_t> Programs = {0x010090C022978004, 0x010090C022978001, 0x010090C022978002, 0x010090C022978003};
+// `now` es `original` más nuestro permiso: el de ahora o el de la 0.8.1, que era solo para BBS
+static bool sameLoader(const Bytes& original, const Bytes& now) {
+    for (size_t n : {Programs.size(), (size_t)1}) {
+        Bytes b = original;
+        hblAllow(b, {Programs.begin(), Programs.begin() + n});
+        if (b == now) return true;
+    }
+    return false;
+}
 
 Library::Access Library::access() const {
     if (paths.sd.empty()) return Access::Unknown;
-    try { return hblCanRead(readFile(hblPath(paths.sd)), BbsProgram) ? Access::Granted : Access::Missing; }
+    try { return hblCanRead(readFile(hblPath(paths.sd)), paths.g->program()) ? Access::Granted : Access::Missing; }
     catch (const std::exception&) { return Access::Unknown; }
 }
 
 void Library::grantAccess() {
     std::string p = hblPath(paths.sd);
     Bytes old = readFile(p), now = old;
-    hblAllow(now, BbsProgram);
+    const bool ours = canRevoke();
+    if (ours) now = readFile(paths.hblCopy());          // ya lo cambiamos nosotros: se parte otra vez del original
+    hblAllow(now, Programs);
     if (now == old) return;
-    replaceChecked(paths.hblCopy(), old);
+    if (!ours) replaceChecked(paths.hblCopy(), old);
     replaceChecked(p, now);
 }
 
 // Solo si el cargador sigue siendo el que cambiamos: tras actualizar Atmosphère la copia ya no vale
 bool Library::canRevoke() const {
     try {
-        Bytes b = readFile(paths.hblCopy());
-        hblAllow(b, BbsProgram);
-        return !paths.sd.empty() && readFile(hblPath(paths.sd)) == b;
+        return !paths.sd.empty() && sameLoader(readFile(paths.hblCopy()), readFile(hblPath(paths.sd)));
     } catch (const std::exception&) { return false; }
 }
 
@@ -1011,23 +1135,23 @@ static std::string cleanName(const std::string& s) {
     return r.empty() ? "mod" : r;
 }
 
-void Library::installZip(const std::string& src, const std::string& id, const std::string& repo, const Progress& cb) {
+const Game* Library::installZip(const std::string& src, const std::string& id, const std::string& repo, const Progress& cb) {
     std::string dest = paths.mods() + "/" + id, tmp = dest + ".tmp";
+    const Game* of = paths.g;
     try {
         Zip z(src);
-        // Raíz del mod: donde está mod.yml, o donde empiezan las carpetas bbs_* o atmosphere
+        // Raíz del mod: donde está mod.yml, o donde empiezan las carpetas de paquete (bbs_first...) o atmosphere
         std::string prefix; bool found = false;
         auto consider = [&](const std::string& p) { if (!found || p.size() < prefix.size()) prefix = p; found = true; };
         for (auto& e : z.entries) if (e.name == "mod.yml" || endsWith(e.name, "/mod.yml")) consider(e.name.substr(0, e.name.size() - 7));
         if (!found)
             for (auto& e : z.entries)
-                for (std::string t : {"bbs_first/", "bbs_second/", "bbs_third/", "bbs_fourth/", "atmosphere/"}) {
-                    size_t p = e.name.find(t);
+                for (auto& t : packageFolders()) {
+                    size_t p = e.name.find(t + "/");
                     if (p != std::string::npos && (p == 0 || e.name[p - 1] == '/')) consider(e.name.substr(0, p));
                 }
         if (!found) {
-            for (auto& e : z.entries) if (startsWith(e.name, "kh1_") || startsWith(e.name, "kh2_")) throw Error(T("es un mod de KH1/KH2; esta versión solo maneja BBS"));
-            throw Error(T("no contiene mod.yml ni carpetas bbs_* o atmosphere"));
+            throw Error(T("no contiene mod.yml ni carpetas de paquete (bbs_first, kh1_first...) o atmosphere"));
         }
         int64_t total = 1, done = 0;
         for (auto& e : z.entries) total += e.size;
@@ -1051,9 +1175,14 @@ void Library::installZip(const std::string& src, const std::string& id, const st
             std::string s = repo + "\n" + (z.comment.size() == 40 ? z.comment : "?") + "\n";
             writeFile(tmp + "/" + SourceFile, s.data(), s.size());
         }
+        // Un mod de otro juego va a la carpeta del suyo
+        if (!loadMod(tmp, id, *of).fits()) for (auto& g : games()) if (loadMod(tmp, id, g).fits()) { of = &g; break; }
+        dest = paths.mods(*of) + "/" + id;
+        mkdirs(dest.substr(0, dest.rfind('/')));
         removeTree(dest);
         if (rename(tmp.c_str(), dest.c_str())) throw Error(T("no se puede crear la carpeta del mod"));
     } catch (...) { removeTree(tmp); throw; }
+    return of;
 }
 
 std::vector<std::string> Library::installZips(const Progress& cb) {
@@ -1062,10 +1191,10 @@ std::vector<std::string> Library::installZips(const Progress& cb) {
         std::string ext = extensionOf(it.name), src = paths.install() + "/" + it.name;
         if (it.isDir || (ext != ".zip" && !endsWith(ext, "pcpatch"))) continue;
         try {
-            installZip(src, cleanName(stemOf(it.name)), "", [&](const std::string&, float v) { return cb(T("Instalando ") + it.name, v); });
+            const Game* of = installZip(src, cleanName(stemOf(it.name)), "", [&](const std::string&, float v) { return cb(T("Instalando ") + it.name, v); });
             mkdirs(paths.install() + "/done");
             moveFile(src, paths.install() + "/done/" + it.name);
-            report.push_back(T("Instalado: ") + it.name);
+            report.push_back(T("Instalado: ") + it.name + (of == paths.g ? "" : std::string(" (") + of->title + ")"));
         } catch (const Cancelled&) { throw; }
         catch (const std::exception& e) { report.push_back(it.name + ": " + e.what()); }
     }

@@ -14,19 +14,37 @@ std::string fmt(const char* f, ...) {
     return buf;
 }
 
-Md5 md5(const void* data, size_t len) {
-    static const uint32_t K[64] = {
-        0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
-        0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
-        0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
-        0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
-        0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
-        0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
-        0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
-        0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391};
-    static const int S[16] = {7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21};
+namespace {
+struct Md5Stream {
     uint32_t h[4] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
-    auto block = [&](const uint8_t* p) {
+    uint64_t total = 0;
+    void blocks(const uint8_t* p, size_t n) { total += n; for (; n >= 64; n -= 64, p += 64) block(p); }     // n, multiplo de 64
+    Md5 finish(const uint8_t* p, size_t n) {
+        size_t whole = n & ~(size_t)63;
+        blocks(p, whole); p += whole; n -= whole;
+        uint8_t tail[128] = {};
+        if (n) memcpy(tail, p, n);
+        tail[n] = 0x80;
+        size_t t = n < 56 ? 64 : 128;
+        uint64_t bits = (total + n) * 8;
+        memcpy(tail + t - 8, &bits, 8);
+        block(tail);
+        if (t == 128) block(tail + 64);
+        Md5 r; memcpy(r.data(), h, 16);
+        return r;
+    }
+private:
+    void block(const uint8_t* p) {
+        static const uint32_t K[64] = {
+            0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+            0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+            0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+            0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+            0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+            0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+            0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+            0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391};
+        static const int S[16] = {7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21};
         uint32_t w[16]; memcpy(w, p, 64);
         uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
         for (int i = 0; i < 64; i++) {
@@ -40,22 +58,20 @@ Md5 md5(const void* data, size_t len) {
             a = d; d = c; c = b; b += (x << s) | (x >> (32 - s));
         }
         h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-    };
-    const uint8_t* p = (const uint8_t*)data;
-    size_t n = len;
-    for (; n >= 64; n -= 64, p += 64) block(p);
-    uint8_t tail[128] = {};
-    memcpy(tail, p, n);
-    tail[n] = 0x80;
-    size_t t = n < 56 ? 64 : 128;
-    uint64_t bits = (uint64_t)len * 8;
-    memcpy(tail + t - 8, &bits, 8);
-    block(tail);
-    if (t == 128) block(tail + 64);
-    Md5 r; memcpy(r.data(), h, 16);
-    return r;
+    }
+};
 }
-
+Md5 md5(const void* data, size_t len) { return Md5Stream().finish((const uint8_t*)data, len); }
+Md5 md5File(const std::string& path) {
+    File f(path, "rb");
+    int64_t left = f.size();
+    f.seek(0);
+    Md5Stream m;
+    Bytes b((size_t)std::min<int64_t>(left, 4 << 20));
+    for (; left > (int64_t)b.size(); left -= b.size()) { f.read(b.data(), b.size()); m.blocks(b.data(), b.size()); }
+    f.read(b.data(), (size_t)left);
+    return m.finish(b.data(), (size_t)left);
+}
 std::string hex(const Md5& m) {
     std::string s;
     for (auto b : m) s += fmt("%02x", b);

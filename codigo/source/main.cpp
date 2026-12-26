@@ -1,4 +1,4 @@
-// OpenKH-NX: gestor de mods de OpenKH para KH Birth by Sleep en Nintendo Switch.
+// OpenKH-NX: gestor de mods de OpenKH para KINGDOM HEARTS HD 1.5+2.5 ReMIX en Nintendo Switch.
 // Autor: supersora22
 #include <switch.h>
 #include <arpa/inet.h>
@@ -10,53 +10,49 @@
 #include "ui/app.h"
 #include "roots.inc"
 
-static const u64 CollectionId = 0x010090C022978000;     // KINGDOM HEARTS HD 1.5+2.5 ReMIX
-static const u8 BbsIndex = 4;                           // Birth by Sleep es el programa 4 de la colección
-#define CONTENTS "sdmc:/atmosphere/contents/010090C022978004/romfs"
-
 // IFileSystemProxy::OpenDataStorageWithProgramIndex [7.0.0+]; libnx no lo incluye
 static Result openStorageByIndex(FsStorage* out, u8 index) {
     return serviceDispatchIn(fsGetServiceSession(), 205, index, .out_num_objects = 1, .out_objects = &out->s);
 }
 
-// Monta como "game:" los archivos originales de BBS. Devuelve el motivo si no se puede.
+// Monta como "game:" los archivos originales del juego. Devuelve el motivo si no se puede.
 // Lo que contesta la consola a cada intento queda en lectura.txt.
-static std::string mountGame(const std::string& log) {
+static std::string mountGame(const Game& g, const std::string& log) {
     u64 program = 0;
     svcGetInfo(&program, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
-    const u64 bbs = CollectionId + BbsIndex;
+    const u64 wanted = g.program();
     AppletType type = appletGetAppletType();
     u32 v = hosversionGet();
-    std::string t = fmt("programa %016llX, tipo %d, firmware %d.%d.%d, atmosphere %d\n", (unsigned long long)program, (int)type, HOSVER_MAJOR(v), HOSVER_MINOR(v), HOSVER_MICRO(v), (int)hosversionIsAtmosphere());
+    std::string t = std::string(g.title) + fmt(": programa %016llX, tipo %d, firmware %d.%d.%d, atmosphere %d\n", (unsigned long long)program, (int)type, HOSVER_MAJOR(v), HOSVER_MINOR(v), HOSVER_MICRO(v), (int)hosversionIsAtmosphere());
     bool ok = false;
     auto check = [&](const char* name, Result rc, bool fsdev) {
         if (R_SUCCEEDED(rc)) {
-            ok = fileExists("game:/bbs_first.hed");
-            t += fmt("%s: %s\n", name, ok ? "bien" : "abre, pero sin bbs_first");
+            ok = fileExists(std::string("game:/") + g.first() + ".hed");
+            t += fmt("%s: %s\n", name, ok ? "bien" : "abre, pero no es el juego");
             if (!ok) { if (fsdev) fsdevUnmountDevice("game"); else romfsUnmount("game"); }
         } else t += fmt("%s: %04d-%04d\n", name, 2000 + R_MODULE(rc), R_DESCRIPTION(rc));
         return ok;
     };
-    auto byIndex = [] {
+    auto byIndex = [&] {
         FsStorage st;
-        Result rc = openStorageByIndex(&st, BbsIndex);
+        Result rc = openStorageByIndex(&st, g.index);
         return R_SUCCEEDED(rc) ? romfsMountFromStorage(st, 0, "game") : rc;
     };
     auto asFolder = [&] {
         FsFileSystem fs;
-        Result rc = fsOpenDataFileSystemByProgramId(&fs, bbs);
+        Result rc = fsOpenDataFileSystemByProgramId(&fs, wanted);
         if (R_FAILED(rc)) return rc;
         if (fsdevMountDevice("game", fs) < 0) { fsFsClose(&fs); return (Result)MAKERESULT(Module_Libnx, LibnxError_OutOfMemory); }
         return (Result)0;
     };
-    (program == bbs && check("propio", romfsMountFromCurrentProcess("game"), false)) || check("indice", byIndex(), false) ||
-        check("programa", romfsMountDataStorageFromProgram(bbs, "game"), false) || check("carpeta", asFolder(), true) ||
-        (program != bbs && check("propio", romfsMountFromCurrentProcess("game"), false));
+    (program == wanted && check("propio", romfsMountFromCurrentProcess("game"), false)) || check("indice", byIndex(), false) ||
+        check("programa", romfsMountDataStorageFromProgram(wanted, "game"), false) || check("carpeta", asFolder(), true) ||
+        (program != wanted && check("propio", romfsMountFromCurrentProcess("game"), false));
     try { mkdirs(log.substr(0, log.rfind('/')));
         if (fileExists(log) && fileSize(log) < 4096) { Bytes old = readFile(log); t = std::string(old.begin(), old.end()) + "\n" + t; }    // con los intentos anteriores
         writeFile(log, t.data(), t.size()); } catch (const std::exception&) {}
     if (ok) return "";
-    return type != AppletType_Application && type != AppletType_SystemApplication ? T("Has abierto la app desde el Álbum, y desde ahí no se puede leer el juego.") : T("La consola no me deja leer Birth by Sleep desde aquí.");
+    return type != AppletType_Application && type != AppletType_SystemApplication ? T("Has abierto la app desde el Álbum, y desde ahí no se puede leer el juego.") : fmt(T("La consola no me deja leer %s desde aquí."), g.title);
 }
 
 // Conexion TLS con el servicio ssl de la consola, que verifica certificado y nombre
@@ -175,6 +171,14 @@ public:
         swkbdClose(&k);
         return R_SUCCEEDED(rc) ? out : "";
     }
+    std::string openGame(Paths& p) override {
+        romfsUnmount("game");
+        fsdevUnmountDevice("game");
+        p.contents = "sdmc:/atmosphere/contents/" + p.g->folder() + "/romfs";
+        std::string err = mountGame(*p.g, p.root + "/lectura.txt");
+        p.game = err.empty() ? "game:" : "";
+        return err;
+    }
     double seconds() override { return armTicksToNs(armGetSystemTick()) / 1e9; }
     PadState pad;
     bool closing = false;
@@ -198,14 +202,11 @@ int main(int argc, char** argv) {
             setExit();
         }
         setLanguage(lang);
-        std::string err = mountGame(p.root + "/lectura.txt");
         p.sd = "sdmc:";
         p.self = p.root + "/openkh-nx.nro";
         if (argc > 0 && argv[0] && startsWith(argv[0], "sdmc:/") && endsWith(toLower(argv[0]), ".nro") && fileExists(argv[0])) p.self = argv[0];
-        p.contents = CONTENTS;
-        if (err.empty()) p.game = "game:";
         SwitchHost host;
-        App app(host, p, err);
+        App app(host, p);
         PlFontData f;
         for (auto t : {PlSharedFontType_Standard, PlSharedFontType_NintendoExt})
             if (R_SUCCEEDED(plGetSharedFontByType(&f, t))) app.canvas.font.add((const unsigned char*)f.address);
