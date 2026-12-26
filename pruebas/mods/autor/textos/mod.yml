@@ -1,9 +1,0 @@
-title: Textos en español revisados, con un título larguísimo que no cabe en una línea de la lista
-originalAuthor: Equipo de traducción
-description: Corrige diálogos y menús.
-  Segunda frase.
-game: bbs
-assets:
-- name: arc/third.arc
-  method: copy
-  source: [{name: f}]

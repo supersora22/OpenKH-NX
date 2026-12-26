@@ -12,7 +12,7 @@ It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on t
 
 ## Getting started
 
-1. Copy the `switch` folder to the root of the SD card.
+1. Download `openkh-nx.nro` from [Releases](ENLACE) and copy it to `/switch/openkh-nx/` on the SD card. The app creates the other folders.
 2. Hold **R** on the KINGDOM HEARTS icon until the homebrew menu appears, and open OpenKH-NX.
    The first time it asks "Read the collection's files?". If you accept, close everything and open it again the same way.
 3. Get some mods, in any of these ways:

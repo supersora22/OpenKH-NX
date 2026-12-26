@@ -12,7 +12,7 @@ Lee los mismos `mod.yml` que el Mod Manager de PC y los compila en la propia con
 
 ## Poner
 
-1. Copia la carpeta `switch` a la raíz de la SD.
+1. Descarga `openkh-nx.nro` de [Releases](ENLACE) y cópialo en `/switch/openkh-nx/` de la SD. La app crea las demás carpetas.
 2. Con la app abierta, la pestaña Descargar (`ZL`/`ZR`) baja mods de GitHub. También puedes copiar mods a `/switch/openkh-nx/install/` en `.zip` o `.bbspcpatch`
    (o ya descomprimidos en `/switch/openkh-nx/mods/bbs/<mod>/`).
 3. Mantén R sobre el icono de KINGDOM HEARTS hasta que salga el menú homebrew y abre OpenKH-NX.

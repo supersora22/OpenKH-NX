@@ -1,9 +1,10 @@
-# Compilación
+# Compilación (el .nro va en Releases)
 codigo/build/
-codigo/*.nro
-codigo/*.elf
-codigo/*.nacp
+*.nro
+*.elf
+*.nacp
 *.o
+__pycache__/
 
 # Nunca subir archivos del juego ni claves
 *.nsp
@@ -11,4 +12,3 @@ codigo/*.nacp
 *.keys
 *.hed
 *.pkg
-__pycache__/
