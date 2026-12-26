@@ -1,0 +1,6 @@
+*.bat text eol=crlf
+*.sh text eol=lf
+*.py text eol=lf
+*.nro binary
+*.bin binary
+*.inc linguist-generated

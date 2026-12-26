@@ -1,0 +1,8 @@
+title: Mirage Arena Reborn
+originalAuthor: Yokimitsuro
+description: Restaura la red de la Arena Espejismo con jefes nuevos, menús y paneles.
+game: bbs
+assets:
+- name: arc/first.arc
+  method: copy
+  source: [{name: f}]

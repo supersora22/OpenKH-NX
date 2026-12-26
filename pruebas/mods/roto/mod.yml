@@ -1,0 +1,8 @@
+title: x: [
+originalAuthor: y
+description: z
+game: bbs
+assets:
+- name: arc/first.arc
+  method: copy
+  source: [{name: f}]

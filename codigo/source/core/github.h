@@ -1,0 +1,24 @@
+#pragma once
+// Mods en repositorios publicos de GitHub y catalogos con el formato de OpenKH/mods-manager-feed.
+#include "builder.h"
+#include "net.h"
+
+struct CatalogMod { std::string repo, title, author, description; bool installed = false, update = false, scripts = false; };
+
+// "usuario/repo" o "usuario/repo@rama" a partir de lo que se escriba (tambien una direccion de github.com). Vacio si no vale.
+std::string parseRepo(const std::string& text);
+std::vector<std::string> parseCatalog(const std::string& json, const std::string& game);
+
+class Github {
+public:
+    Github(Library& l, Connector n) : lib(l), net(std::move(n)) {}
+    std::vector<std::string> warnings;
+    std::vector<CatalogMod> catalog(const Progress& cb);
+    int addCatalog(const std::string& text);                // lo comprueba y lo guarda; devuelve cuántos mods tiene
+    std::string headCommit(const std::string& repo);        // ultima version publicada
+    std::vector<std::string> updates(const Progress& cb);   // repos instalados con version nueva
+    void install(const std::string& repo, const Progress& cb);
+private:
+    Library& lib;
+    Connector net;
+};

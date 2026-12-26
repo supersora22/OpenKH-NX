@@ -1,0 +1,8 @@
+title: Mod de prueba 2
+originalAuthor: yo
+description: d
+game: bbs
+assets:
+- name: arc/first.arc
+  method: copy
+  source: [{name: f}]

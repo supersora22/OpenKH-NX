@@ -1,0 +1,205 @@
+#include "github.h"
+#include <algorithm>
+#include <cstring>
+
+std::string parseRepo(const std::string& text) {
+    std::string s = trim(text), branch;
+    for (const char* p : {"https://", "http://", "www.", "github.com/"}) if (startsWith(toLower(s), p)) s.erase(0, strlen(p));
+    size_t q = s.find_first_of("?#");
+    if (q != std::string::npos) s.resize(q);
+    size_t a = s.find('/');
+    if (a == std::string::npos) return "";
+    size_t at = s.find('@'), b = s.find('/', a + 1);
+    if (at != std::string::npos && (b == std::string::npos || at < b)) { branch = s.substr(at + 1); s.resize(at); }
+    else if (b != std::string::npos) {      // github.com/usuario/repo/tree/rama
+        if (startsWith(s.substr(b), "/tree/")) branch = s.substr(b + 6);
+        s.resize(b);
+    }
+    while (!branch.empty() && branch.back() == '/') branch.pop_back();
+    if (at != std::string::npos && branch.empty()) return "";
+    if (endsWith(s, ".git")) s.resize(s.size() - 4);
+    auto part = [](const std::string& x, const char* extra) {
+        return !x.empty() && x.size() <= 100 && x != "." && x.find("..") == std::string::npos &&
+               x.find_first_not_of(std::string("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") + extra) == std::string::npos;
+    };
+    if (!part(s.substr(0, a), "") || !part(s.substr(a + 1), "")) return "";
+    if (branch.empty()) return s;
+    return part(branch, "/+") && branch[0] != '/' && branch.find("//") == std::string::npos ? s + "@" + branch : "";
+}
+
+// "usuario/repo@rama" -> "usuario/repo" y la referencia que entiende GitHub
+static std::string repoPath(const std::string& r) { return r.substr(0, r.find('@')); }
+static std::string repoRef(const std::string& r) { size_t p = r.find('@'); return p == std::string::npos ? "HEAD" : "refs/heads/" + r.substr(p + 1); }
+static std::string rawUrl(const std::string& r, const char* file) { return "https://raw.githubusercontent.com/" + repoPath(r) + "/" + repoRef(r) + "/" + file; }
+
+namespace {
+// Recorre el JSON y se queda con mods.<juego>[].repo
+struct Json {
+    const std::string& s; size_t i = 0; std::string game; std::vector<std::string> out;
+    [[noreturn]] void bad() { throw Error(fmt(T("Catálogo mal escrito (posición %d)"), (int)i)); }
+    void ws() { while (i < s.size() && strchr(" \t\r\n", s[i])) i++; }
+    char peek() { ws(); if (i >= s.size()) bad(); return s[i]; }
+    std::string str() {
+        std::string r;
+        if (peek() != '"') bad();
+        for (i++; i < s.size() && s[i] != '"'; i++) {
+            if (s[i] != '\\') { r += s[i]; continue; }
+            if (++i >= s.size()) bad();
+            if (s[i] == 'u') { i += 4; r += '?'; } else r += s[i] == 'n' ? '\n' : s[i];
+        }
+        if (i >= s.size()) bad();
+        i++;
+        return r;
+    }
+    void value(std::vector<std::string>& path) {
+        if (path.size() > 32) bad();
+        char c = peek();
+        if (c == '{' || c == '[') {
+            char e = c == '{' ? '}' : ']';
+            i++;
+            while (peek() != e) {
+                path.push_back(c == '{' ? str() : "[]");
+                if (c == '{') { if (peek() != ':') bad(); i++; }
+                value(path);
+                path.pop_back();
+                if (peek() == ',') i++; else if (peek() != e) bad();
+            }
+            i++;
+        } else if (c == '"') {
+            std::string v = str();
+            if (path.size() == 4 && path[0] == "mods" && toLower(path[1]) == game && path[2] == "[]" && path[3] == "repo") out.push_back(v);
+        } else {
+            size_t b = i;
+            while (i < s.size() && !strchr(",]} \t\r\n", s[i])) i++;
+            if (i == b) bad();
+        }
+    }
+};
+}
+
+std::vector<std::string> parseCatalog(const std::string& json, const std::string& game) {
+    Json j{json, startsWith(json, "\xEF\xBB\xBF") ? 3u : 0u, game, {}};
+    std::vector<std::string> path;
+    j.value(path);
+    std::vector<std::string> r;
+    for (auto& x : j.out) { std::string p = parseRepo(x); if (!p.empty() && std::find(r.begin(), r.end(), p) == r.end()) r.push_back(p); }
+    return r;
+}
+
+static bool same(const std::string& a, const std::string& b) { return toLower(a) == toLower(b); }
+
+static std::string catalogUrl(const std::string& l) {
+    if (startsWith(l, "https://") && endsWith(l, ".json")) return l;
+    std::string p = parseRepo(l);
+    if (p.empty()) throw Error(T("no es usuario/repositorio"));
+    return rawUrl(p, "downloadable-mods.json");
+}
+
+int Github::addCatalog(const std::string& text) {
+    std::string l = trim(text), url = catalogUrl(l);
+    if (url != l) l = parseRepo(l);
+    int n = (int)parseCatalog(httpText(net, url), "bbs").size();    // si no se puede leer, no se guarda
+    std::string s;
+    for (auto& x : readLines(lib.paths.catalogs())) { if (toLower(x) == toLower(l)) return n; s += x + "\n"; }
+    s += l + "\n";
+    writeFile(lib.paths.catalogs(), s.data(), s.size());
+    return n;
+}
+
+std::vector<CatalogMod> Github::catalog(const Progress& cb) {
+    std::vector<CatalogMod> r;
+    std::string file = lib.paths.catalogs();
+    auto lines = readLines(file);
+    // La 0.3.0 creaba el archivo con el catálogo de PC, cuyos mods en su mayoría no sirven en Switch
+    if (lines.empty() || (lines.size() == 2 && startsWith(lines[0], "# Catálogos") && lines[1] == "OpenKH/mods-manager-feed")) {
+        std::string d = "# Tus catálogos de mods para Switch, uno por línea: usuario/repositorio que contenga downloadable-mods.json\n";
+        writeFile(file, d.data(), d.size());
+    }
+    auto step = [&](const std::string& s, float v) { if (!cb(s, v)) throw Cancelled(); };
+    std::vector<std::string> repos;
+    int good = 0; std::string last;
+    for (auto& l : readLines(file)) {
+        if (l[0] == '#') continue;
+        step(T("Catálogo ") + l, 0.02f);
+        try {
+            for (auto& x : parseCatalog(httpText(net, catalogUrl(l)), "bbs")) if (std::none_of(repos.begin(), repos.end(), [&](auto& y) { return same(x, y); })) repos.push_back(x);
+            good++;
+        } catch (const std::exception& e) { last = l + ": " + e.what(); warnings.push_back(last); }
+    }
+    if (!good && !last.empty()) throw Error(last);
+    for (size_t i = 0; i < repos.size(); i++) {
+        step(repos[i], 0.1f + 0.9f * i / repos.size());
+        CatalogMod m;
+        m.repo = m.title = repos[i];
+        for (auto& x : lib.mods) m.installed |= same(x.repo, m.repo);
+        try {
+            std::string y = httpText(net, rawUrl(m.repo, "mod.yml"));
+            Mod t = parseMod(Bytes(y.begin(), y.end()), m.repo);
+            if (t.error.empty()) {
+                m.title = t.title; m.author = t.author; m.description = t.description;
+                for (auto& a : t.assets) m.scripts |= isScript(a.name);
+            }
+        } catch (const std::exception&) {}      // sin ficha: se muestra el nombre del repositorio
+        r.push_back(m);
+    }
+    return r;
+}
+
+std::string Github::headCommit(const std::string& repo) {
+    // Lo mismo que consulta git; no consume el limite de la API. Lineas "...<40 hex> <ref>" con \0 o \n detras
+    std::string s, sha, ref = " " + repoRef(repo);
+    bool any = false;
+    struct Done {};
+    try {
+        httpGet(net, "https://github.com/" + repoPath(repo) + ".git/info/refs?service=git-upload-pack", [&](const uint8_t* d, size_t n, int64_t) {
+            size_t from = s.size() > ref.size() ? s.size() - ref.size() : 0;
+            s.append((const char*)d, n);
+            any = true;
+            for (size_t p = s.find(ref, from); p != std::string::npos && p + ref.size() < s.size(); p = s.find(ref, p + 1)) {
+                char e = s[p + ref.size()];
+                if (p >= 40 && (e == '\n' || e == '\0')) { sha = s.substr(p - 40, 40); throw Done(); }
+            }
+            if (s.size() > (8u << 20)) throw Done();
+        });
+    } catch (const Done&) {}
+    if (sha.empty() && any && ref != " HEAD") throw Error(T("no existe la rama ") + repo.substr(repo.find('@') + 1) + T(" en ") + repoPath(repo));
+    if (sha.size() != 40 || sha.find_first_not_of("0123456789abcdef") != std::string::npos) throw Error(T("no se puede consultar la versión de ") + repo);
+    return sha;
+}
+
+std::vector<std::string> Github::updates(const Progress& cb) {
+    std::vector<std::string> r;
+    size_t i = 0, n = 0;
+    for (auto& m : lib.mods) n += !m.repo.empty();
+    for (auto& m : lib.mods) {
+        if (m.repo.empty()) continue;
+        if (!cb(m.title, (float)i++ / n)) throw Cancelled();
+        try { if (headCommit(m.repo) != m.commit) r.push_back(m.repo); }
+        catch (const std::exception& e) { warnings.push_back(m.title + ": " + e.what()); }
+    }
+    return r;
+}
+
+void Github::install(const std::string& repo, const Progress& cb) {
+    std::string zip = lib.paths.root + "/download.zip";
+    struct Clean { std::string p; ~Clean() { remove(p.c_str()); } } clean{zip};
+    int64_t got = 0, avail = freeSpace(lib.paths.root);
+    {
+        File f(zip, "wb");
+        httpGet(net, "https://codeload.github.com/" + repoPath(repo) + "/zip/" + repoRef(repo), [&](const uint8_t* d, size_t n, int64_t total) {
+            got += n;
+            if (got > 0xF0000000LL) throw Error(T("El mod es demasiado grande"));
+            if (avail >= 0 && got * 2 + (32 << 20) > avail) throw Error(T("No hay espacio en la SD para descargarlo"));
+            f.write(d, n);
+            // GitHub no suele decir el tamano: la barra avanza de forma orientativa
+            float v = total > 0 ? (float)got / total : 1 - 1 / (1 + got / 3e7f);
+            if (!cb(fmt(T("Descargando %s (%.1f MB)"), repo.c_str(), got / 1048576.0), 0.7f * v)) throw Cancelled();
+        });
+        f.close();
+    }
+    std::string id = repo;      // cada rama es un mod distinto, en su carpeta
+    for (size_t i = id.find('@'); i < id.size(); i++) if (id[i] == '/') id[i] = '_';
+    lib.installZip(zip, id, repo, [&](const std::string&, float v) { return cb(T("Descomprimiendo ") + repo, 0.7f + 0.3f * v); });
+    lib.save();
+    lib.load();
+}

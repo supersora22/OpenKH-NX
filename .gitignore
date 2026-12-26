@@ -1,0 +1,14 @@
+# Compilación
+codigo/build/
+codigo/*.nro
+codigo/*.elf
+codigo/*.nacp
+*.o
+
+# Nunca subir archivos del juego ni claves
+*.nsp
+*.xci
+*.keys
+*.hed
+*.pkg
+__pycache__/

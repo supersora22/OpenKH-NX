@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tabla de texturas para OpenKH-NX</title>
+<style>
+:root{--bg:#f4f5f8;--card:#fff;--ink:#1c2230;--soft:#5b6478;--line:#d5d9e3;--accent:#2456c7;--bad:#b3261e;--ok:#1b7a3d}
+@media (prefers-color-scheme:dark){:root{--bg:#12151d;--card:#1b202b;--ink:#e8ebf2;--soft:#a2abbf;--line:#333b4d;--accent:#86a9ff;--bad:#ff9d94;--ok:#7fd79b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Segoe UI,sans-serif}
+main{max-width:980px;margin:0 auto;padding:32px 20px 120px}
+h1{font-size:1.6rem;line-height:1.25;margin:0 0 6px}h2{font-size:1.1rem;margin:28px 0 8px}
+p{margin:0 0 12px;max-width:70ch}.soft{color:var(--soft)}
+.drop{display:block;background:var(--card);border:2px dashed var(--line);border-radius:10px;padding:22px;cursor:pointer}
+.drop.over,.drop:focus-within{border-color:var(--accent)}.drop b{display:block}.drop input{position:absolute;opacity:0;width:1px;height:1px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line)}
+th,td{padding:8px 10px;text-align:left;border-top:1px solid var(--line);vertical-align:middle}th{font-size:.85rem;color:var(--soft);font-weight:600}
+.wrap{overflow-x:auto}canvas,.no{display:block;width:72px;height:72px;object-fit:contain;background:repeating-conic-gradient(#8884 0 25%,#0000 0 50%) 0 0/16px 16px}
+.no{font-size:.75rem;color:var(--soft);display:grid;place-items:center;text-align:center}
+input[type=text]{font:inherit;width:100%;min-width:230px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+input.bad{border-color:var(--bad)}
+button{font:inherit;padding:8px 14px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.row input{width:auto}
+.bar{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);padding:12px 20px}.bar div{max-width:940px;margin:0 auto;display:flex;gap:16px;align-items:center;justify-content:space-between}
+.msg{white-space:pre-line}.err{color:var(--bad)}.fine{color:var(--ok)}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Tabla de texturas para OpenKH-NX</h1>
+<p>Para modders de Birth by Sleep. Solo te hace falta si tu mod añade un <code>.arc</code> nuevo, o uno con más texturas que el original, y la app avisa de que «el juego no usa el recurso HD…».</p>
+<p class="soft">Todo se hace en tu navegador: no se sube nada a internet y tu archivo original no se modifica.</p>
+
+<h2>1. Tu .arc</h2>
+<label class="drop" id="dArc"><b>Arrastra aquí el .arc de tu mod</b><span class="soft" id="nArc">o haz clic para elegirlo</span><input type="file" id="fArc" accept=".arc"></label>
+
+<h2>2. Sus texturas HD</h2>
+<label class="drop" id="dHd"><b>Arrastra aquí los .png y .dds</b><span class="soft" id="nHd">Todos los que van en remastered/…/tu-archivo.arc/. Solo se usan sus nombres.</span><input type="file" id="fHd" accept=".png,.dds" multiple></label>
+
+<section id="work" hidden>
+<h2>3. Di cuál es cada una</h2>
+<p>A la izquierda está la textura pequeña que lleva el <code>.arc</code>. Escribe al lado el nombre de su textura HD. Una textura sin nombre se verá en baja resolución. Si rellenas por orden, repásalo: el orden no siempre coincide.</p>
+<div class="row"><button id="order">Rellenar los huecos por orden</button><button id="clear">Borrar los nombres</button></div>
+<div class="wrap"><table><thead><tr><th>Textura</th><th>Dónde está</th><th>Nombre de la textura HD</th></tr></thead><tbody id="rows"></tbody></table></div>
+<datalist id="names"></datalist>
+<p class="soft" id="left" style="margin-top:12px"></p>
+<details><summary>Falta una textura en la lista</summary>
+<p style="margin-top:10px">Algunos formatos (efectos .fep, atlas .txa) no se reconocen solos. Si sabes en qué posición del .arc empiezan los píxeles, añádela a mano.</p>
+<div class="row"><label for="pos">Posición (hexadecimal)</label><input type="text" id="pos" style="min-width:0;width:140px" placeholder="1A2B40"><button id="add">Añadir</button></div></details>
+</section>
+</main>
+<div class="bar" id="bar" hidden><div><span class="msg" id="msg" role="status"></span><button class="main" id="save">Guardar .arc</button></div></div>
+<script>
+'use strict';
+const $=i=>document.getElementById(i), S={};
+let bytes=null, view=null, end=0, file='', slots=[], hd=[];
+const al=n=>(n+15)&~15, str=(b,p,n)=>{let s='';for(let i=0;i<n&&b[p+i];i++)s+=String.fromCharCode(b[p+i]);return s};
+
+// ---- .arc: "ARC\0", version, numero de archivos; 32 bytes por archivo (enlace, posicion, tamano, 0, nombre)
+function readArc(b){
+  const v=new DataView(b.buffer,b.byteOffset,b.byteLength);
+  if(b.length<16||str(b,0,4)!=='ARC') throw Error('No es un .arc de Birth by Sleep.');
+  const n=v.getUint16(6,true), f=[]; let e=16+n*32;
+  if(e>b.length) throw Error('El .arc está incompleto.');
+  for(let i=0;i<n;i++){const p=16+i*32; if(v.getUint32(p,true)) continue;
+    const o=v.getUint32(p+4,true), s=v.getUint32(p+8,true); if(o+s>b.length) throw Error('El .arc está incompleto.');
+    f.push({name:str(b,p+16,16),off:o,size:s}); e=Math.max(e,o+s);}
+  return {files:f,end:e,view:v};
+}
+// La tabla que ya tuviera: nombre (32) y posicion (4) por textura
+function readTable(b,v,e){
+  for(const st of [al(e),e]){const r=[]; let p=st;
+    for(;p+36<=b.length&&b[p];p+=36){const n=str(b,p,32), o=v.getUint32(p+32,true); if(n.length>31||!n.includes('.')||o<16||o>=e) break; r.push({name:n,off:o});}
+    if(!r.length||b.length-p>=36) continue;
+    let limpio=true; for(let q=p;q<b.length;q++) if(b[q]&&b[q]!==0xCD) limpio=false;
+    if(limpio) return r;}
+  return [];
+}
+function scan(b,v,files){
+  const r=[];
+  for(let p=0;p+16<=b.length;p+=4){
+    if(b[p]!==84||b[p+1]!==73||b[p+2]!==77||b[p+3]!==50) continue;      // TIM2
+    let n=v.getUint16(p+6,true), q=p+16;
+    while(n-->0&&q+48<=b.length){const total=v.getUint32(q,true), h=v.getUint16(q+12,true);
+      if(h<48||q+h>=b.length) break;
+      r.push({off:q+h,head:q}); if(!total) break; q+=total;}
+  }
+  return r.map(t=>({...t,name:'',where:(files.find(f=>t.off>=f.off&&t.off<f.off+f.size)||{name:'?'}).name}));
+}
+// Vista previa de la textura pequena
+function picture(b,v,q){
+  const h=v.getUint16(q+12,true), im=v.getUint32(q+8,true), type=b[q+19], ct=b[q+18]&63, colors=v.getUint16(q+14,true), w=v.getUint16(q+20,true), ht=v.getUint16(q+22,true);
+  if(!w||!ht||w>2048||ht>2048) return null;
+  const img=q+h, cl=img+im, out=new ImageData(w,ht), d=out.data;
+  const px=(p,k)=>{ if(k===1){const c=v.getUint16(p,true);return[(c&31)*8,(c>>5&31)*8,(c>>10&31)*8,c>>15?255:0]} if(k===2) return[b[p],b[p+1],b[p+2],255]; return[b[p],b[p+1],b[p+2],b[p+3]]};
+  const size={1:2,2:3,3:4};
+  let half=true; const all=[];
+  for(let i=0;i<w*ht;i++){let c;
+    if(type===4||type===5){const x=type===5?b[img+i]:b[img+(i>>1)]>>(i&1?4:0)&15; if(!size[ct]||x>=colors){c=[0,0,0,0]}else{const p=cl+x*size[ct]; if(p+4>b.length) return null; c=px(p,ct)}}
+    else if(size[type]){const p=img+i*size[type]; if(p+4>b.length) return null; c=px(p,type)} else return null;
+    if(c[3]>128) half=false; all.push(c);}
+  all.forEach((c,i)=>{d[i*4]=c[0];d[i*4+1]=c[1];d[i*4+2]=c[2];d[i*4+3]=half?Math.min(255,c[3]*2):c[3]});
+  const cv=document.createElement('canvas'); cv.width=w; cv.height=ht; cv.getContext('2d').putImageData(out,0,0); return cv;
+}
+const natural=(a,b)=>a.localeCompare(b,'en',{numeric:true});
+
+function check(){
+  const used=slots.filter(s=>s.name), e=[], seen=new Map();
+  for(const s of slots){ s.bad=''; if(!s.name) continue;
+    if(!/^[\x21-\x7e]+$/.test(s.name)) s.bad='solo letras sin tilde, números y signos, sin espacios';
+    else if(s.name.length>31) s.bad='más de 31 caracteres';
+    else if(!/\.(png|dds)$/i.test(s.name)) s.bad='tiene que acabar en .png o .dds';
+    const k=s.name.toLowerCase().replace(/\.(png|dds)$/,''); if(seen.has(k)){s.bad='nombre repetido'} seen.set(k,1);
+    if(s.bad) e.push(s.name+': '+s.bad);}
+  const low=new Set(used.map(s=>s.name.toLowerCase())), rest=hd.filter(n=>!low.has(n.toLowerCase())), lost=hd.length?used.filter(s=>!hd.some(n=>n.toLowerCase()===s.name.toLowerCase())):[];
+  slots.forEach(s=>{if(s.input) s.input.classList.toggle('bad',!!s.bad)});
+  $('left').textContent=rest.length?'Sin colocar: '+rest.join(', '):hd.length?'Todas las texturas HD están colocadas.':'';
+  const m=$('msg'); m.className='msg'+(e.length?' err':'');
+  m.textContent=e.length?e.slice(0,3).join('\n'):`${used.length} de ${slots.length} texturas con nombre.`+(rest.length?` Quedan ${rest.length} sin colocar.`:'')+(lost.length?` ${lost.length} no están entre tus .png y .dds.`:'');
+  $('save').disabled=!!e.length||!used.length;
+}
+function draw(){
+  slots.sort((a,b)=>a.off-b.off); const t=$('rows'); t.textContent='';
+  slots.forEach((s,i)=>{const tr=t.insertRow(), a=tr.insertCell(), b=tr.insertCell(), c=tr.insertCell();
+    let cv=null; try{cv=s.head!==undefined?picture(bytes,view,s.head):null}catch(_){}
+    if(!cv){cv=document.createElement('span');cv.className='no';cv.textContent='sin vista previa'} a.append(cv);
+    b.textContent=s.where; const x=document.createElement('div'); x.className='soft'; x.textContent='posición '+s.off.toString(16).toUpperCase()+(cv.width?`, ${cv.width}×${cv.height}`:''); b.append(x);
+    const n=document.createElement('input'); n.type='text'; n.value=s.name; n.setAttribute('list','names'); n.spellcheck=false; n.setAttribute('aria-label','Nombre HD de la textura '+(i+1)+' ('+s.where+')'); n.oninput=()=>{s.name=n.value.trim();check()}; s.input=n; c.append(n);});
+  $('names').replaceChildren(...hd.map(n=>new Option(n,n))); $('work').hidden=$('bar').hidden=false; check();
+}
+function loadArc(buf,name){
+  const b=new Uint8Array(buf), a=readArc(b), t=readTable(b,a.view,a.end);
+  bytes=b; view=a.view; end=a.end; file=name; const body=b.subarray(0,a.end);
+  slots=scan(body,view,a.files);
+  for(const x of t){let s=slots.find(s=>s.off===x.off); if(!s) slots.push(s={off:x.off,where:(a.files.find(f=>x.off>=f.off&&x.off<f.off+f.size)||{name:'?'}).name}); s.name=x.name}
+  $('nArc').textContent=`${name}: ${slots.length} texturas encontradas`+(t.length?`, ya llevaba tabla con ${t.length}`:''); $('nArc').className='soft'; draw();
+}
+function setHd(names){hd=[...new Set([...hd,...names])].sort(natural); $('nHd').textContent=hd.length+' texturas HD'; if(bytes) draw()}
+function byOrder(){const u=new Set(slots.map(s=>s.name.toLowerCase())), rest=hd.filter(n=>!u.has(n.toLowerCase())); for(const s of slots) if(!s.name&&rest.length) s.name=rest.shift(); draw()}
+function build(){
+  const used=slots.filter(s=>s.name).sort((a,b)=>a.name<b.name?-1:1), st=al(end), o=new Uint8Array(st+used.length*36), v=new DataView(o.buffer);
+  o.set(bytes.subarray(0,end));
+  used.forEach((s,i)=>{const p=st+i*36; for(let k=0;k<s.name.length;k++) o[p+k]=s.name.charCodeAt(k); v.setUint32(p+32,s.off,true)});
+  return o;
+}
+function drop(z,f,fn){
+  const go=l=>{l=[...l]; if(l.length) fn(l)};
+  f.onchange=()=>{go(f.files); f.value=''};
+  z.ondragover=e=>{e.preventDefault();z.classList.add('over')}; z.ondragleave=()=>z.classList.remove('over');
+  z.ondrop=e=>{e.preventDefault();z.classList.remove('over');go(e.dataTransfer.files)};
+}
+addEventListener('dragover',e=>e.preventDefault()); addEventListener('drop',e=>e.preventDefault());
+drop($('dArc'),$('fArc'),async l=>{try{loadArc(await l[0].arrayBuffer(),l[0].name)}catch(e){$('nArc').textContent=l[0].name+': '+e.message;$('nArc').className='err'}});
+drop($('dHd'),$('fHd'),l=>setHd(l.map(f=>f.name).filter(n=>/\.(png|dds)$/i.test(n))));
+$('order').onclick=byOrder; $('clear').onclick=()=>{slots.forEach(s=>s.name='');draw()};
+$('add').onclick=()=>{const o=parseInt($('pos').value.replace(/^0x/i,''),16); const m=$('msg');
+  if(!(o>=16&&o<end)){m.className='msg err';m.textContent='Esa posición está fuera del .arc.';return}
+  if(slots.some(s=>s.off===o)){m.className='msg err';m.textContent='Esa posición ya está en la lista.';return}
+  slots.push({off:o,name:'',where:'añadida a mano'}); $('pos').value=''; draw()};
+$('save').onclick=()=>{const u=URL.createObjectURL(new Blob([build()])), a=document.createElement('a'); a.href=u; a.download=file; a.click(); setTimeout(()=>URL.revokeObjectURL(u),9e3);
+  $('msg').className='msg fine'; $('msg').textContent='Guardado. Pon este .arc en tu mod en lugar del anterior.'};
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+title: Cámara libre
+originalAuthor: alguien
+description: Script de cámara.
+game: bbs
+assets:
+- name: scripts/cam.lua
+  method: copy
+  source: [{name: f}]
