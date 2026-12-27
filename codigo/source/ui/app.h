@@ -4,7 +4,8 @@
 #include "../core/github.h"
 #include "canvas.h"
 
-enum Button : uint32_t { BtnA = 1, BtnB = 2, BtnX = 4, BtnY = 8, BtnL = 16, BtnR = 32, BtnPlus = 64, BtnMinus = 128, BtnUp = 256, BtnDown = 512, BtnZL = 1024, BtnZR = 2048, BtnLeft = 4096, BtnRight = 8192 };
+enum Button : uint32_t { BtnA = 1, BtnB = 2, BtnX = 4, BtnY = 8, BtnL = 16, BtnR = 32, BtnPlus = 64, BtnMinus = 128, BtnUp = 256, BtnDown = 512, BtnZL = 1024, BtnZR = 2048, BtnLeft = 4096, BtnRight = 8192,
+    BtnPadLeft = 16384, BtnPadRight = 32768 };        // solo la cruceta: con la palanca se cambiaría de juego sin querer
 
 // Lo que la aplicacion necesita de la consola
 struct Host {
@@ -76,6 +77,7 @@ private:
 
     void updateApp();
     void useGame(const Game& g);
+    void gameBar();
     void noGame();                              // explica por qué no se lee el juego y cómo arreglarlo
     void refresh();
     void draw();

@@ -1,4 +1,4 @@
-# OpenKH-NX 0.9.0
+# OpenKH-NX 0.9.1
 
 Por **supersora22**. · [English](README.md)
 
@@ -20,7 +20,7 @@ Lee los mismos `mod.yml` que el Mod Manager de PC y los compila en la propia con
    Con R hay que abrirla cada vez que quieras aplicar cambios con `+`. Para jugar o descargar mods no hace falta.
    Si cambias de mods a menudo, activa `−` > Ajustes > Guardar los originales y podrás aplicarlos también desde el Álbum.
    No mantengas R al entrar en un juego desde el menú de la colección: puede colgar la consola.
-4. Elige el juego en `−` > Juego; su nombre sale siempre debajo del título. Cada uno tiene sus mods y perfiles, y aplicar uno no toca los demás.
+4. Elige el juego con la cruceta (izquierda o derecha); los tres salen siempre arriba. Cada uno tiene sus mods y perfiles, y aplicar uno no toca los demás.
 5. Descarga mods en su pestaña, o usa `−` > Instalar mods en .zip. Actívalos con `A`, ordénalos con `L`/`R` y pulsa `+` para compilar.
 6. Sal y arranca el juego normal, sin mantener R.
 

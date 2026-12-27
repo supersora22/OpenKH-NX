@@ -8,7 +8,7 @@
 namespace {
 const Color Line{78, 78, 88}, Text{244, 242, 236}, Muted{182, 182, 192}, Soft{232, 232, 240}, Navy{8, 22, 74},
             Gold{236, 200, 118}, Dark{18, 18, 40}, Good{134, 222, 176}, Bad{255, 142, 132};
-const int MsgRows = 11, RowH = 78, ListTop = 104, ListBottom = 648, ListW = 700, Rows = (ListBottom - ListTop) / RowH;
+const int MsgRows = 11, RowH = 78, ListTop = 146, ListBottom = 648, ListW = 700, Rows = (ListBottom - ListTop) / RowH;
 }
 
 static std::string sizeText(int64_t n);
@@ -44,7 +44,9 @@ void App::updateApp() {
 }
 
 // Cada juego tiene sus mods, perfiles y paquetes; cambiar no toca lo que ya está aplicado en los demás
+static const std::vector<const Game*>& shownGames();
 void App::useGame(const Game& g) {
+    const Screen tab = screen;
     run(T("Abriendo ") + std::string(g.title), [&](const Progress& cb) {
         cb("", 0);
         game.reset(); nodes.clear(); catalog.clear(); profs.clear(); preview = Image();
@@ -54,7 +56,10 @@ void App::useGame(const Game& g) {
         lib.prepareFolders();
         writeFile(lib.paths.gameFile(), g.id, strlen(g.id));
     });
-    if (screen == Screen::List && !baseError.empty() && lib.access() == Library::Access::Missing) noGame();
+    if (screen != Screen::List) return;         // ha salido un aviso
+    if (tab == Screen::Catalog) openCatalog();
+    else if (tab == Screen::Profiles) openProfiles(lib.profile);
+    else if (!baseError.empty() && lib.access() == Library::Access::Missing) noGame();
 }
 
 void App::noGame() {
@@ -201,11 +206,7 @@ std::vector<App::MenuItem> App::menuItems() {
         }});
         return v;
     }
-    size_t at = 0;
-    while (&games()[at] != lib.paths.g) at++;
-    const Game& other = games()[(at + 1) % games().size()];
-    return {{T("Juego: ") + std::string(lib.paths.g->title), T("A: cambiar a ") + std::string(other.title), [this, &other] { useGame(other); }},
-            {T("Instalar mods en .zip"), T("Lee /switch/openkh-nx/install (.zip o .pcpatch de cada juego)"), [this] {
+    return {{T("Instalar mods en .zip"), T("Lee /switch/openkh-nx/install (.zip o .pcpatch de cada juego)"), [this] {
                 run(T("Instalando mods"), [&](const Progress& cb) {
                     auto r = lib.installZips(cb);
                     if (r.empty()) r.push_back(T("No hay ningún .zip en /switch/openkh-nx/install"));
@@ -239,6 +240,12 @@ bool App::frame(uint32_t b) {
         int t = screen == Screen::List ? 0 : screen == Screen::Profiles ? 1 : 2;
         t = (t + (b & BtnZR ? 1 : 2)) % 3;
         if (t == 0) screen = Screen::List; else if (t == 1) openProfiles(lib.profile); else openCatalog();
+        b = 0;
+    }
+    if ((b & (BtnPadLeft | BtnPadRight)) && (screen == Screen::List || screen == Screen::Profiles || screen == Screen::Catalog)) {
+        const auto& v = shownGames();
+        size_t at = std::find(v.begin(), v.end(), lib.paths.g) - v.begin();
+        useGame(*v[(at + (b & BtnPadRight ? 1 : v.size() - 1)) % v.size()]);
         b = 0;
     }
     int n = lib.mods.size();
@@ -434,8 +441,8 @@ void App::draw() {
 void App::drawList() {
     int n = lib.mods.size();
     if (!n) {
-        canvas.title(40, 118, 36, Gold, T("Aún no tienes mods"));
-        int y = 180;
+        canvas.title(40, 160, 36, Gold, T("Aún no tienes mods"));
+        int y = 222;
         for (auto& l : canvas.wrap(T("Ve a la pestaña Descargar (ZR) para bajar mods de GitHub, o copia un .zip a /switch/openkh-nx/install y pulsa − para instalarlo."), 22, ListW - 60)) { canvas.text(40, y, 22, Muted, l); y += 32; }
         return;
     }
@@ -653,7 +660,7 @@ void App::installRepo(const std::string& repo) {
         Github g(lib, [this](const std::string& h) { return host.connect(h); });
         const Game* of = g.install(repo, cb);
         std::vector<std::string> l;
-        if (of != lib.paths.g) l.push_back(fmt(T("Es un mod de %s. Cambia de juego en el Menú (−) para activarlo."), of->title));
+        if (of != lib.paths.g) l.push_back(fmt(T("Es un mod de %s. Cambia de juego con la cruceta (izquierda o derecha) para activarlo."), of->title));
         for (auto& m : lib.mods) if (toLower(m.repo) == toLower(repo)) {
             l.push_back(m.title);
             l.push_back(m.enabled ? T("Ya estaba activado: pulsa + en la lista para aplicar la versión nueva.") : T("Actívalo en la lista con A y pulsa + para aplicarlo."));
@@ -686,10 +693,10 @@ void App::checkUpdates() {
 
 void App::drawCatalog() {
     header(2);
-    const int vis = 7, h = 78, n = catalog.size() + 3;
+    const int vis = Rows, h = RowH, n = catalog.size() + 3;
     int first = std::clamp(catSel - vis / 2, 0, std::max(0, n - vis));
     for (int i = first; i < std::min(n, first + vis); i++) {
-        Rect r{30, 100 + (i - first) * h, 1200, h - 8};
+        Rect r{30, ListTop + (i - first) * h, 1200, h - 8};
         row(r, i == catSel);
         std::string t, d; int right = 1196;
         if (i == 0) { t = T("Escribir usuario/repositorio"); d = T("Para instalar cualquier mod público de GitHub. Admite usuario/repositorio@rama"); }
@@ -709,7 +716,7 @@ void App::drawCatalog() {
         line(L, r.y + 40, 20, i == catSel ? Soft : Muted, d, 1194 - L, i == catSel);
     }
     if (n > vis) {
-        scrollbar(1242, 100, vis * h - 8, first, vis, n);
+        scrollbar(1242, ListTop, vis * h - 8, first, vis, n);
     }
     bool mod = catSel > 2;
     hints({{"A", mod ? (catalog[catSel - 3].update ? T("Actualizar") : catalog[catSel - 3].installed ? T("Volver a bajar") : T("Descargar")) : T("Elegir")}, {"Y", T("Recargar")}, {"B", T("Volver")}});
@@ -720,8 +727,7 @@ void App::drawCatalog() {
 void App::header(int tab) {
 
     canvas.image(logo, 14, 7);
-    canvas.title(100, 12, 38, Text, "OpenKH-NX");
-    canvas.textFit(102, 58, 19, Gold, lib.paths.g->title, 230);
+    canvas.title(100, 24, 38, Text, "OpenKH-NX");
     std::string s; Color bg = Good;
     if (!baseError.empty()) { s = T("Para aplicar, abre con R"); bg = Gold; }
     else if (state == InstallState::Incomplete) { s = T("Compilación incompleta"); bg = Bad; }
@@ -754,6 +760,29 @@ void App::header(int tab) {
     x += 12;
     key("ZR");
     lightLine(0, 88, 1280);
+    gameBar();
+}
+
+// Los juegos, en el orden de la colección. Siempre a la vista: se cambia con la cruceta
+static const std::vector<const Game*>& shownGames() {
+    static const std::vector<const Game*> v = {findGame("kh1"), findGame("kh2"), findGame("bbs")};
+    return v;
+}
+void App::gameBar() {
+    const auto& v = shownGames();
+    const int y = 97, h = 40, x0 = 72, gap = 10, w = (1280 - 2 * x0 - gap * ((int)v.size() - 1)) / (int)v.size();
+    for (int side : {-1, 1}) {
+        const int cx = side < 0 ? 46 : 1234, cy = y + h / 2;
+        canvas.paint({cx - 14, cy - 14, 28, 28}, Gold, [=](float px, float py) { float a = (px - cx) * side, b = std::fabs(py - cy); return std::max(-a - 6, a * .75f + b * .66f - 6); });
+    }
+    for (size_t i = 0; i < v.size(); i++) {
+        const bool on = v[i] == lib.paths.g;
+        Rect r{x0 + (int)i * (w + gap), y, w, h};
+        canvas.rect(r, on ? Color{88, 68, 24, 235} : Color{20, 24, 38, 200}, 8);
+        canvas.frame(r, on ? Gold : Line, 8, on ? 2 : 1);
+        int tw = std::min(canvas.measure(v[i]->title, 22), w - 24);
+        canvas.textFit(r.x + (w - tw) / 2, y + 7, 22, on ? Text : Muted, v[i]->title, tw + 2);
+    }
 }
 
 void App::openProfiles(const std::string& select) {
@@ -801,11 +830,11 @@ void App::profileInput(uint32_t b) {
 
 void App::drawProfiles() {
     header(1);
-    const int vis = 7, h = 78, n = profs.size();
+    const int vis = Rows, h = RowH, n = profs.size();
     int first = std::clamp(profSel - vis / 2, 0, std::max(0, n - vis));
     for (int i = first; i < std::min(n, first + vis); i++) {
         auto& p = profs[i];
-        Rect r{30, 100 + (i - first) * h, 1200, h - 8};
+        Rect r{30, ListTop + (i - first) * h, 1200, h - 8};
         row(r, i == profSel);
         int right = 1196;
         if (p.active) { int w = canvas.measure(T("Activo"), 20); canvas.text(right - w, r.y + 11, 20, i == profSel ? Text : Good, T("Activo")); right -= w + 16; }
@@ -819,7 +848,7 @@ void App::drawProfiles() {
         line(x, r.y + 40, 20, i == profSel ? Soft : Muted, d, 1194 - x, i == profSel);
     }
     if (n > vis) {
-        scrollbar(1242, 100, vis * h - 8, first, vis, n);
+        scrollbar(1242, ListTop, vis * h - 8, first, vis, n);
     }
     bool act = n && profs[profSel].active;
     std::vector<std::pair<std::string, std::string>> k{{"A", act ? T("Ver sus mods") : T("Usar")}, {"X", T("Nuevo")}, {"Y", T("Copiar")}, {"R", T("Cambiar nombre")}};

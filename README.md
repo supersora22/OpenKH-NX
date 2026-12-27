@@ -1,4 +1,4 @@
-# OpenKH-NX 0.9.0
+# OpenKH-NX 0.9.1
 
 By **supersora22**. · [Español](LEEME.md)
 
@@ -15,7 +15,7 @@ It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on t
 1. Download `openkh-nx.nro` from [Releases](https://github.com/supersora22/OpenKH-NX/releases) and copy it to `/switch/openkh-nx/` on the SD card. The app creates the other folders.
 2. Hold **R** on the KINGDOM HEARTS icon until the homebrew menu appears, and open OpenKH-NX.
    The first time it asks "Read the collection's files?". If you accept, close everything and open it again the same way.
-3. Choose the game in `−` > Game. Its name is always shown under the app's title.
+3. Choose the game with the D-pad (left or right). The three games are always shown at the top.
 4. Get some mods, in any of these ways:
    - In the Download tab (`ZL`/`ZR`), straight from GitHub.
    - Copy them to `/switch/openkh-nx/install/` as `.zip`, `.bbspcpatch`, `.kh1pcpatch` or `.kh2pcpatch`, then use `−` > Install mods from .zip.

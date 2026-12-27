@@ -1,3 +1,3 @@
 #pragma once
 // El Makefile tambien lee la version de aqui
-#define APP_VERSION "0.9.0"
+#define APP_VERSION "0.9.1"

@@ -228,6 +228,8 @@ int main(int argc, char** argv) {
             if (k & HidNpadButton_R) b |= BtnR;
             if (k & HidNpadButton_AnyLeft) b |= BtnLeft;
             if (k & HidNpadButton_AnyRight) b |= BtnRight;
+            if (k & HidNpadButton_Left) b |= BtnPadLeft;
+            if (k & HidNpadButton_Right) b |= BtnPadRight;
             if (k & HidNpadButton_ZL) b |= BtnZL;
             if (k & HidNpadButton_ZR) b |= BtnZR;
             if (k & HidNpadButton_Plus) b |= BtnPlus;
