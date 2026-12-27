@@ -1,0 +1,42 @@
+#include "update.h"
+#include <cstring>
+
+static const char* const Url = "https://github.com/supersora22/OpenKH-NX/releases/latest/download/openkh-nx.nro";
+
+// The version comes from the file itself, so the name of the tag on GitHub doesn't matter
+std::string nroVersion(const Bytes& b) {
+    auto bad = [] { return Error(T("The downloaded file isn't a valid version of the app.")); };
+    if (b.size() < 0x80 || memcmp(&b[0x10], "NRO0", 4)) throw bad();
+    size_t a = rd<uint32_t>(b, 0x18);
+    if (a > b.size() || b.size() - a < 0x38 || memcmp(&b[a], "ASET", 4)) throw bad();
+    uint64_t off = rd<uint64_t>(b, a + 0x18), size = rd<uint64_t>(b, a + 0x20);
+    if (size != 0x4000 || off > b.size() - a || b.size() - a - off < size) throw bad();
+    const char* n = (const char*)&b[a + off];
+    if (strncmp(n, "OpenKH-NX", 0x200)) throw bad();
+    std::string v(n + 0x3060, strnlen(n + 0x3060, 16));
+    if (v.empty() || v.find_first_not_of("0123456789.") != std::string::npos) throw bad();
+    return v;
+}
+
+bool newerVersion(const std::string& a, const std::string& b) {
+    const char *p = a.c_str(), *q = b.c_str();
+    while (*p || *q) {
+        char *e, *f;
+        long x = strtol(p, &e, 10), y = strtol(q, &f, 10);
+        if (x != y) return x > y;
+        if (e == p && f == q) return false;
+        p = *e == '.' ? e + 1 : e; q = *f == '.' ? f + 1 : f;
+    }
+    return false;
+}
+
+AppRelease fetchApp(const Connector& net, const Progress& cb) {
+    AppRelease r;
+    httpGet(net, Url, [&](const uint8_t* d, size_t n, int64_t total) {
+        if (r.nro.size() + n > (32u << 20)) throw Error(T("Answer too big"));
+        r.nro.insert(r.nro.end(), d, d + n);
+        if (!cb(T("Downloading the latest version"), total > 0 ? (float)r.nro.size() / total : 0.5f)) throw Cancelled();
+    });
+    r.version = nroVersion(r.nro);
+    return r;
+}

@@ -1,12 +1,12 @@
-# Compilación (el .nro va en Releases)
-codigo/build/
+# Build output (the .nro goes in Releases)
+code/build/
 *.nro
 *.elf
 *.nacp
 *.o
 __pycache__/
 
-# Nunca subir archivos del juego ni claves
+# Never upload game files or keys
 *.nsp
 *.xci
 *.keys

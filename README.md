@@ -1,6 +1,6 @@
-# OpenKH-NX 0.9.1
+# OpenKH-NX 0.9.2
 
-By **supersora22**. · [Español](LEEME.md)
+By **supersora22**.
 
 An OpenKH mod manager for **Kingdom Hearts**, **Kingdom Hearts II** and **Birth by Sleep** (KINGDOM HEARTS HD 1.5+2.5 ReMIX, native Switch version).
 It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on the console itself.
@@ -38,8 +38,8 @@ If two mods change the same file, the one higher in the list wins, as on PC. The
 English and Spanish. The app uses the console's language (English if it isn't Spanish), and you can change it in
 `−` > Settings > Idioma / Language.
 
-To add another one, copy `codigo/source/idiomas/en.inc`, translate the second column, register it in `source/core/lang.cpp`
-and check that nothing is missing with `herramientas/idiomas.py`.
+To add another one, copy `code/source/languages/es.inc`, translate the second column, register it in `code/source/core/lang.cpp`
+and check that nothing is missing with `code/tools/languages.py`.
 
 ## Updating the app
 
@@ -111,14 +111,19 @@ A list can also hide repositories that use the topic: `"hidden": [ "user/reposit
 Add it in the app in Download > Add a catalogue (it is saved in `/switch/openkh-nx/catalogs.txt`).
 The app comes with [nswitch-kh-mods](https://github.com/supersora22/nswitch-kh-mods), a list of mods that work on Switch. You can submit yours there.
 
-## For modders: new .arc files (Birth by Sleep)
+## For modders
+
+The [`for-modders`](for-modders/README.md) folder has a guide to porting PC mods to Switch: files, Lua scripts, DLLs, how to find
+addresses, how to test and publish, and errors we already know about.
+
+### New .arc files (Birth by Sleep)
 
 If you only change textures or files that already exist in the game, you don't need this.
 
 If your mod adds a new `.arc`, or one with more textures than the original, and the app warns that
-"the game doesn't use the HD asset...", download `tabla-texturas.html` from [Releases](https://github.com/supersora22/OpenKH-NX/releases)
+"the game doesn't use the HD asset...", download [`texture-table.html`](for-modders/texture-table.html)
 and open it in your browser. Drag in your `.arc` and its textures, say which one is which, and use
-the file it saves. It needs OpenKH-NX 0.6.4 or later. The tool itself is in Spanish.
+the file it saves. It needs OpenKH-NX 0.6.4 or later.
 
 Technical details: it is a table placed after the last file in the `.arc`, aligned to 16 bytes.
 For each HD texture: its name (32 bytes, 31 characters at most) and the position of its SD texture
@@ -166,8 +171,8 @@ layout OpenKH uses on PC. Extracting all of Birth by Sleep takes about 9.6 GB an
 
 ## Building
 
-Run `build.bat` in `codigo` (it needs devkitPro's `switch-dev` and `switch-zlib`).
-`herramientas/build-cli.sh` makes a desktop version to test mods without the console.
+Run `build.bat` in `code` (it needs devkitPro's `switch-dev` and `switch-zlib`).
+`code/tools/build-cli.sh` makes a desktop version to test mods without the console.
 
 ## Licenses
 
