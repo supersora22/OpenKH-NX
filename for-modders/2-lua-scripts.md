@@ -98,3 +98,8 @@ It still has to be hooked into the game: see [3. DLLs and code](3-dlls-and-code.
 - **Fields move.** An object having its HP at `+0x50` on PC doesn't mean it is there on Switch.
 - **The speed isn't the same.** If the script counts frames or uses `SetHertz`, check its timings.
 - **Objects are deleted and their memory is reused right away.** Don't keep a pointer from one frame to the next: read it again.
+
+## Switch 2
+
+The method is the same, with other addresses, and the code can be changed without an `.ips`. There is a module ready to fill in: see [Scripts in 7. Switch 2](7-switch-2.md#scripts).
+To write the script once for both consoles: [8. One mod for Switch 1 and Switch 2](8-one-mod-for-both.md).

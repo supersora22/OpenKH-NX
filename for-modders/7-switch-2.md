@@ -102,6 +102,31 @@ Each hook takes 12 bytes at the end of the game's code, shared by all the mods:
 
 kaiHEN also takes `.ips` files, in `kaihen/exefs_patches/<your mod>/<BUILD ID>.ips`, but not for executables compressed with ZBIC. With `nx2_write` that doesn't matter.
 
+## Scripts
+
+Lua scripts don't run on Switch 2 either: rewrite what they do in C, as on Switch 1 ([2. Lua scripts](2-lua-scripts.md)).
+[`switch-2/script.c`](switch-2/script.c) is a module ready to fill in. It does the job of `_OnFrame`.
+If you want it for Switch 1 too, start from [`both/script.c`](both/script.c) instead ([8. One mod for both](8-one-mod-for-both.md)).
+
+1. Get the Switch 1 address of each variable of the script, and convert it with [`addresses.html`](addresses.html).
+2. Write what it did inside `on_frame`. The fields of the objects are the same as on Switch 1.
+3. Build it: `bash switch-2/build.sh script.c subsdk4`.
+4. Put `subsdk4` in `kaihen/contents/0400b08022a58000/exefs/` of your mod.
+
+Where to run something every frame. In the three games it is the function that reads the controller:
+
+| Game | `GAME` | `EVERY_FRAME` | On Switch 1 | |
+|---|---|---|---|---|
+| BBS | `4` | `0x13900` | `0x13360` | The Switch 1 one is used by a published mod |
+| KH1 | `1` | `0x1985C0` | `0x190F70` | Found by what it does. Nobody has tried it yet |
+| KH2 | `3` | `0x3193B0` | `0x3087F8` | Found by what it does. Nobody has tried it yet |
+
+It may not run during loads or videos, or it may run more than once in a frame. Don't use it to count time.
+
+If the script changes the game's code (it writes instructions, not values), use `nx2_write` in `moduleInit` instead.
+
+A module works for one game. For scripts of two games, make two modules with different numbers, or one that checks both.
+
 ## Publishing
 
-The same repository can have both versions, `atmosphere/` and `kaihen/`: each app uses only its folder. See the [main README](../README.md#publishing-your-mod-on-github).
+See [8. One mod for Switch 1 and Switch 2](8-one-mod-for-both.md): what each console takes, the folders, and how to build both versions from one source.

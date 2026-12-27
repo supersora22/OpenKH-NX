@@ -52,6 +52,8 @@ A crash inside the SDK's memory functions usually comes from something that wrot
 
 ## Publishing
 
+For a mod that works on Switch 1 and Switch 2, see [8. One mod for Switch 1 and Switch 2](8-one-mod-for-both.md).
+
 A public GitHub repository with `mod.yml` at the root. If it has code:
 
 ```

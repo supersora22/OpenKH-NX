@@ -105,7 +105,6 @@ atmosphere/      optional, Switch 1 only
 kaihen/          optional, Switch 2 only
   contents/0400b08022a58000/exefs/subsdk2
   contents/0400b08022a58000/romfs/mymod/config.txt
-  exefs_patches/My mod/<BUILDID>.ips
 ```
 
 - The app downloads the main branch, or the one you give with `user/repository@branch`. That way a single repository can hold
@@ -119,6 +118,7 @@ kaihen/          optional, Switch 2 only
 - In `atmosphere`, only this collection's `exefs` and `romfs` and `exefs_patches/<name>/*.ips` are accepted.
 - Each app only uses its console's folder, so the same repository can have both. On Switch 2, if there is no `kaihen` folder, the loose `romfs` files in
   `atmosphere` are used too, and a mod with code only for Switch 1 can't be turned on.
+- What each console takes, and how to build the code of both from one source: [One mod for Switch 1 and Switch 2](for-modders/8-one-mod-for-both.md).
 - In `kaihen`, `exefs/subsdk9` is taken by the app's module. All the games of the collection load the modules in `exefs`: check the program ID in yours.
 - `.txt`, `.ini`, `.cfg`, `.json` and `.toml` files in `romfs` are treated as settings: if the user changes them, they are kept.
 
