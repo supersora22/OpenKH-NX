@@ -666,8 +666,10 @@ void App::installRepo(const std::string& repo) {
             l.push_back(m.enabled ? T("Ya estaba activado: pulsa + en la lista para aplicar la versión nueva.") : T("Actívalo en la lista con A y pulsa + para aplicarlo."));
             for (auto& n : m.notes()) l.push_back("• " + n);
         }
+        if (!g.summary.empty()) l.push_back(g.summary);
+        for (auto& w : g.warnings) l.push_back(T("Se ha bajado entero porque no se han podido bajar solo los cambios: ") + w);
         for (auto& c : catalog) if (toLower(c.repo) == toLower(repo)) { c.installed = true; c.update = false; }
-        message(T("Mod instalado"), l);
+        message(g.summary.empty() ? T("Mod instalado") : T("Mod actualizado"), l);
     });
     back = Screen::Catalog;
     if (screen == Screen::List) screen = Screen::Catalog;

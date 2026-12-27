@@ -77,7 +77,7 @@ atmosphere/      optional, Switch only
 
 - The app downloads the main branch, or the one you give with `user/repository@branch`. That way a single repository can hold
   the catalogue in its main branch and one mod in each of the others. In the catalogue: `{ "repo": "your-user/switch-mods@my-mod" }`.
-- "Look for updates" compares the latest commit.
+- "Look for updates" compares the latest commit. Updating an installed mod downloads only the files that changed; if most of them did, or GitHub doesn't give the file list, it downloads the whole mod.
 - GitHub doesn't accept files over 100 MB, and Git LFS files aren't included in the download.
 - Don't upload `bbs_*`, `kh1_*` or `kh2_*` `.hed/.pkg` files: list the files in `mod.yml`.
 - If you have too many files to list, leave `assets` out and put them in package folders next to `mod.yml`

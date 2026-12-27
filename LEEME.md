@@ -61,7 +61,7 @@ atmosphere/      opcional, solo Switch
 
 - La app baja la rama principal, o la que indiques con `usuario/repositorio@rama`. Así un solo repositorio puede tener
   el catálogo en la rama principal y un mod en cada rama. En el catálogo: `{ "repo": "tu-usuario/mods-switch@mi-mod" }`.
-- "Buscar actualizaciones" compara el último commit.
+- "Buscar actualizaciones" compara el último commit. Al actualizar un mod instalado solo se bajan los archivos que han cambiado; si han cambiado casi todos, o GitHub no da la lista de archivos, se baja entero.
 - GitHub no admite archivos de más de 100 MB, y los de Git LFS no van en la descarga.
 - No subas los `.hed/.pkg` `bbs_*`, `kh1_*` ni `kh2_*`: declara los archivos en `mod.yml`.
 - Si son demasiados para declararlos, quita `assets` y ponlos en carpetas de paquete junto a `mod.yml`

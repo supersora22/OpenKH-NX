@@ -25,11 +25,11 @@ void Library::load() {
     std::vector<Mod> found;
     // mods/<juego>/<mod> o, como en OpenKH, mods/<juego>/<autor>/<mod>
     for (auto& a : listDir(paths.mods())) {
-        if (!a.isDir) continue;
+        if (!a.isDir || endsWith(a.name, ".tmp")) continue;      // .tmp: descarga que se cortó
         std::string p = paths.mods() + "/" + a.name;
         if (isModFolder(p)) { found.push_back(loadMod(p, a.name, *paths.g)); continue; }
         for (auto& b : listDir(p))
-            if (b.isDir && isModFolder(p + "/" + b.name)) found.push_back(loadMod(p + "/" + b.name, a.name + "/" + b.name, *paths.g));
+            if (b.isDir && !endsWith(b.name, ".tmp") && isModFolder(p + "/" + b.name)) found.push_back(loadMod(p + "/" + b.name, a.name + "/" + b.name, *paths.g));
     }
     missing.clear();
 

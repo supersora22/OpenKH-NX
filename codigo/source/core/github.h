@@ -9,6 +9,8 @@ struct CatalogMod { std::string repo, title, author, description; bool installed
 std::string parseRepo(const std::string& text);
 std::vector<std::string> parseCatalog(const std::string& json, const std::string& game);
 std::vector<std::string> parseHidden(const std::string& json);         // "hidden" del catálogo: repositorios que no se enseñan
+struct RepoFile { std::string path, sha; int64_t size = 0; };
+std::vector<RepoFile> parseTree(const std::string& json);              // archivos de una versión. Lanza Error si la lista no está entera
 struct TaggedRepo { std::string repo; std::vector<std::string> topics; };
 std::vector<TaggedRepo> parseSearch(const std::string& json);          // respuesta del buscador de GitHub
 
@@ -23,7 +25,9 @@ public:
     std::string headCommit(const std::string& repo);        // ultima version publicada
     std::vector<std::string> updates(const Progress& cb);   // repos instalados con version nueva
     const Game* install(const std::string& repo, const Progress& cb);
+    std::string summary;                                    // tras instalar: lo que se ha bajado, si solo han sido los cambios
 private:
+    bool installChanges(const Mod& m, const Progress& cb);  // false si es mejor bajarlo entero
     Library& lib;
     Connector net;
 };

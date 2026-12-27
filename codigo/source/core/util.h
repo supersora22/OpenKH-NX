@@ -16,6 +16,16 @@ struct Cancelled : Error { Cancelled() : Error(T("Cancelado por el usuario")) {}
 std::string fmt(const char* f, ...) __attribute__((format(printf, 1, 2)));
 
 Md5 md5(const void* data, size_t len);
+class Sha1 {                                // la huella que usa git
+public:
+    void add(const void* d, size_t n);
+    std::string hex();                      // termina el cálculo
+private:
+    uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
+    uint64_t total = 0;
+    uint8_t buf[64];
+    void block(const uint8_t* p);
+};
 Md5 md5File(const std::string& path);       // sin cargarlo entero en memoria
 inline Md5 md5(const std::string& s) { return md5(s.data(), s.size()); }
 std::string hex(const Md5& m);

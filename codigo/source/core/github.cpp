@@ -1,5 +1,7 @@
 #include "github.h"
 #include <algorithm>
+#include <numeric>
+#include <unistd.h>
 #include <cstring>
 
 std::string parseRepo(const std::string& text) {
@@ -33,7 +35,7 @@ static std::string repoRef(const std::string& r) { size_t p = r.find('@'); retur
 static std::string rawUrl(const std::string& r, const char* file) { return "https://raw.githubusercontent.com/" + repoPath(r) + "/" + repoRef(r) + "/" + file; }
 
 namespace {
-// Recorre el JSON y entrega cada texto con su ruta
+// Recorre el JSON y entrega cada valor con su ruta
 struct Json {
     const std::string& s; size_t i = 0; std::function<void(const std::vector<std::string>& path, const std::string& text)> found;
     [[noreturn]] void bad() { throw Error(fmt(T("Catálogo mal escrito (posición %d)"), (int)i)); }
@@ -72,6 +74,7 @@ struct Json {
             size_t b = i;
             while (i < s.size() && !strchr(",]} \t\r\n", s[i])) i++;
             if (i == b) bad();
+            found(path, s.substr(b, i - b));
         }
     }
 };
@@ -97,6 +100,22 @@ std::vector<std::string> parseCatalog(const std::string& json, const std::string
 std::vector<std::string> parseHidden(const std::string& json) {
     std::vector<std::string> r;
     readJson(json, [&](const std::vector<std::string>& path, const std::string& v) { if (path.size() == 2 && path[0] == "hidden") addRepo(r, v); });
+    return r;
+}
+std::vector<RepoFile> parseTree(const std::string& json) {
+    std::vector<RepoFile> r;
+    std::string type; bool whole = false;
+    readJson(json, [&](const std::vector<std::string>& path, const std::string& v) {
+        if (path.size() == 1 && path[0] == "truncated") whole = v == "false";
+        if (path.size() != 3 || path[0] != "tree") return;
+        if (path[2] == "path") r.push_back({v, "", 0});
+        else if (r.empty()) return;
+        else if (path[2] == "type" && v != "blob") r.back().size = -1;
+        else if (path[2] == "sha") r.back().sha = v;
+        else if (path[2] == "size" && r.back().size >= 0) r.back().size = atoll(v.c_str());
+    });
+    if (!whole) throw Error(T("GitHub no ha dado la lista de archivos entera"));
+    r.erase(std::remove_if(r.begin(), r.end(), [](auto& x) { return x.size < 0; }), r.end());      // carpetas
     return r;
 }
 std::vector<TaggedRepo> parseSearch(const std::string& json) {
@@ -234,7 +253,119 @@ std::vector<std::string> Github::updates(const Progress& cb) {
     return r;
 }
 
+static std::string encodePath(const std::string& p) {
+    std::string r;
+    for (unsigned char c : p) if (isalnum(c) || strchr("-._~/", c)) r += (char)c; else r += fmt("%%%02X", c);
+    return r;
+}
+static void listFiles(const std::string& root, const std::string& rel, std::vector<std::string>& out) {
+    for (auto& e : listDir(root + "/" + rel)) if (e.isDir) listFiles(root, rel + e.name + "/", out); else out.push_back(rel + e.name);
+}
+static std::string blobSha(const std::string& path, int64_t size, const std::function<void(int64_t)>& done) {
+    Sha1 h;
+    h.add(fmt("blob %lld", (long long)size).c_str(), fmt("blob %lld", (long long)size).size() + 1);
+    File f(path, "rb");
+    Bytes b((size_t)std::min<int64_t>(std::max<int64_t>(size, 1), 1 << 20));
+    for (int64_t left = size; left > 0;) { size_t n = (size_t)std::min<int64_t>(left, b.size()); f.read(b.data(), n); h.add(b.data(), n); left -= n; done(n); }
+    return h.hex();
+}
+
+// Compara lo que hay en la SD con la lista de archivos de GitHub y baja solo lo distinto
+bool Github::installChanges(const Mod& m, const Progress& cb) {
+    const std::string text = T("Comparando con GitHub");
+    if (!cb(text, 0)) throw Cancelled();
+    const std::string commit = headCommit(m.repo);
+    std::vector<RepoFile> files = parseTree(httpText(net, "https://api.github.com/repos/" + repoPath(m.repo) + "/git/trees/" + commit + "?recursive=1", 32 << 20));
+    // La raíz del mod es la carpeta del mod.yml, igual que al instalarlo desde el zip
+    std::string prefix; bool found = false;
+    for (auto& f : files) if (f.path == "mod.yml" || endsWith(f.path, "/mod.yml")) {
+        std::string p = f.path.substr(0, f.path.size() - 7);
+        if (!found || p.size() < prefix.size()) prefix = p;
+        found = true;
+    }
+    if (!found) return false;
+    int64_t total = 1, seen = 0, bytes = 0;
+    std::vector<RepoFile> all, need;
+    for (auto& f : files) if (startsWith(f.path, prefix.c_str())) {
+        f.path.erase(0, prefix.size());
+        if (!safeRelative(f.path)) throw Error(T("ruta no permitida: ") + f.path);
+        all.push_back(f);
+        total += f.size;
+    }
+    std::vector<std::string> here;
+    listFiles(m.path, "", here);
+    std::sort(here.begin(), here.end());
+    for (auto& f : all) {
+        const std::string p = m.path + "/" + f.path;
+        bool same = std::binary_search(here.begin(), here.end(), f.path) && fileSize(p) == f.size &&
+                    blobSha(p, f.size, [&](int64_t n) { seen += n; if (!cb(text, 0.3f * seen / total)) throw Cancelled(); }) == f.sha;
+        if (!same) { need.push_back(f); bytes += f.size; }
+    }
+    // Cada archivo suelto es una conexión: con muchos cambios sale antes el zip entero
+    if (bytes + (int64_t)need.size() * (3 << 19) >= total && need.size() > 3) return false;
+    int64_t avail = freeSpace(lib.paths.root);
+    if (avail >= 0 && avail < bytes + (16 << 20)) throw Error(T("No hay espacio en la SD para descargarlo"));
+
+    // Primero se baja y comprueba todo aparte; hasta entonces no se toca el mod
+    const std::string tmp = m.path + ".tmp";
+    struct Clean { std::string p; ~Clean() { removeTree(p); } } clean{tmp};
+    removeTree(tmp);
+    int64_t got = 0;
+    for (size_t i = 0, tries = 0; i < need.size();) try {
+        auto& f = need[i];
+        got = std::accumulate(need.begin(), need.begin() + i, (int64_t)0, [](int64_t a, auto& x) { return a + x.size; });
+        const std::string o = tmp + "/" + f.path;
+        mkdirs(o.substr(0, o.rfind('/')));
+        Sha1 h;
+        const std::string head = fmt("blob %lld", (long long)f.size);
+        h.add(head.c_str(), head.size() + 1);
+        std::string start;
+        File w(o, "wb");
+        httpGet(net, "https://raw.githubusercontent.com/" + repoPath(m.repo) + "/" + commit + "/" + encodePath(prefix + f.path), [&](const uint8_t* d, size_t n, int64_t) {
+            if (start.size() < 23) start.append((const char*)d, std::min<size_t>(n, 23 - start.size()));
+            w.write(d, n); h.add(d, n); got += n;
+            if (!cb(fmt(T("Descargando cambios: %d de %d (%.1f MB)"), (int)i + 1, (int)need.size(), got / 1048576.0), 0.3f + 0.65f * (float)got / (bytes + 1))) throw Cancelled();
+        });
+        w.close();
+        if (h.hex() != f.sha) throw Error(T("La descarga ha llegado dañada: ") + f.path);
+        if (start == "version https://git-lfs") throw Error(T("usa Git LFS y GitHub no incluye esos archivos en la descarga (") + f.path + ")");
+        i++; tries = 0;
+    } catch (const Cancelled&) { throw; }
+    catch (const std::exception&) { if (++tries == 3) throw; }      // un corte suelto no obliga a bajarlo todo
+    // Si se corta a partir de aquí, la versión "?" hace que la próxima actualización lo repare
+    auto mark = [&](const std::string& c) { std::string s = m.repo + "\n" + c + "\n"; writeFile(m.path + "/" + SourceFile, s.data(), s.size()); };
+    mark("?");
+    std::vector<std::string> keep;
+    for (auto& f : all) keep.push_back(f.path);
+    std::sort(keep.begin(), keep.end());
+    int gone = 0;
+    for (auto& f : here) if (f != SourceFile && !std::binary_search(keep.begin(), keep.end(), f)) {
+        remove((m.path + "/" + f).c_str());
+        gone++;
+        for (size_t p = f.rfind('/'); p != std::string::npos && p; p = f.rfind('/', p - 1)) if (!listDir(m.path + "/" + f.substr(0, p)).empty() || rmdir((m.path + "/" + f.substr(0, p)).c_str())) break;
+    }
+    for (auto& f : need) {
+        const std::string o = m.path + "/" + f.path;
+        mkdirs(o.substr(0, o.rfind('/')));
+        moveFile(tmp + "/" + f.path, o);
+    }
+    mark(commit);
+    cb(text, 1);
+    summary = need.empty() && !gone ? T("Ya tenías la última versión: no había nada que bajar.") : fmt(T("Solo se han bajado los cambios: %d archivo(s), %.1f MB."), (int)need.size(), bytes / 1048576.0);
+    return true;
+}
+
 const Game* Github::install(const std::string& repo, const Progress& cb) {
+    summary.clear();
+    for (auto& m : lib.mods) if (same(m.repo, repo) && m.error.empty()) {
+        const Mod old = m;
+        bool done = false;
+        try { done = installChanges(old, cb); }
+        catch (const Cancelled&) { throw; }
+        catch (const std::exception& e) { warnings.push_back(e.what()); }       // sin la lista de GitHub: se baja entero, como la primera vez
+        if (done) { lib.save(); lib.load(); return lib.paths.g; }
+        break;
+    }
     std::string zip = lib.paths.root + "/download.zip";
     struct Clean { std::string p; ~Clean() { remove(p.c_str()); } } clean{zip};
     int64_t got = 0, avail = freeSpace(lib.paths.root);

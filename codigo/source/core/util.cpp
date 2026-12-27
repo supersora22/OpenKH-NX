@@ -61,6 +61,47 @@ private:
     }
 };
 }
+void Sha1::block(const uint8_t* p) {
+    auto rol = [](uint32_t v, int n) { return v << n | v >> (32 - n); };
+    uint32_t w[80];
+    for (int i = 0; i < 16; i++) w[i] = (uint32_t)p[i * 4] << 24 | p[i * 4 + 1] << 16 | p[i * 4 + 2] << 8 | p[i * 4 + 3];
+    for (int i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+    for (int i = 0; i < 80; i++) {
+        uint32_t f = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
+        uint32_t k = i < 20 ? 0x5A827999 : i < 40 ? 0x6ED9EBA1 : i < 60 ? 0x8F1BBCDC : 0xCA62C1D6;
+        uint32_t t = rol(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = rol(b, 30); b = a; a = t;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+}
+void Sha1::add(const void* data, size_t n) {
+    auto* p = (const uint8_t*)data;
+    size_t used = total % 64;
+    total += n;
+    if (used) {
+        size_t k = std::min(n, 64 - used);
+        memcpy(buf + used, p, k);
+        p += k; n -= k;
+        if (used + k < 64) return;
+        block(buf);
+    }
+    for (; n >= 64; n -= 64, p += 64) block(p);
+    if (n) memcpy(buf, p, n);
+}
+std::string Sha1::hex() {
+    const uint64_t bits = total * 8;
+    const uint8_t one = 0x80, zero = 0;
+    add(&one, 1);
+    while (total % 64 != 56) add(&zero, 1);
+    uint8_t len[8];
+    for (int i = 0; i < 8; i++) len[i] = (uint8_t)(bits >> (56 - i * 8));
+    add(len, 8);
+    std::string s;
+    for (uint32_t v : h) s += fmt("%08x", v);
+    return s;
+}
+
 Md5 md5(const void* data, size_t len) { return Md5Stream().finish((const uint8_t*)data, len); }
 Md5 md5File(const std::string& path) {
     File f(path, "rb");
