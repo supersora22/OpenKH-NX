@@ -1,5 +1,11 @@
 #include "game.h"
 
+#ifdef __SWITCH2__
+bool nx2 = true;
+#else
+bool nx2 = false;
+#endif
+
 const std::vector<Game>& games() {
     static const std::vector<Game> all = {
         {"bbs", "Birth by Sleep", 4, 3700, {"bbs_first", "bbs_second", "bbs_third", "bbs_fourth"}},

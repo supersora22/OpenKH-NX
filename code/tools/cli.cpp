@@ -54,6 +54,8 @@ int main(int c, char** v) try {
     Paths p; p.g = chosen(); p.root = v[2]; p.contents = v[3]; bool scratch = false;
     for (int i = 4; i < c; i++) if (!strcmp(v[i], "--scratch")) scratch = true; else p.game = v[i];
     if (getenv("OKNX_SD")) p.sd = getenv("OKNX_SD");
+    // OKNX_NX2: the Switch 2 version. root has to be <sd>/switch/openkh-nx2
+    if (getenv("OKNX_NX2")) { nx2 = true; p.contents = p.data() + "/out"; }
     Library l(p); l.prepareFolders(); l.load();
     auto prog = [](const std::string&, float) { return true; };
 #ifdef WITH_OPENSSL
@@ -70,6 +72,7 @@ int main(int c, char** v) try {
     if (cmd == "list") for (auto& m : l.mods) { printf("[%c] %s - %s (%s) %zu\n", m.enabled ? 'x' : ' ', m.id.c_str(), m.title.c_str(), m.author.c_str(), m.assets.size()); for (auto& n : m.notes()) printf("     ! %s\n", n.c_str()); }
     else if (cmd == "install") for (auto& s : l.installZips(prog)) puts(s.c_str());
     else if (cmd == "restore") l.restore();
+    else if (cmd == "ask") printf("originals asked for: %d\n", l.askOriginals());
     else if (cmd == "build") { auto r = l.build(prog, scratch); printf("mods=%d changed=%d new=%d hd=%d loose=%d\n", r.mods, r.replaced, r.added, r.hd, r.loose); for (auto& w : r.warnings) printf("  ! %s\n", w.c_str()); }
     printf("state=%d up_to_date=%d\n", (int)l.installState(), l.upToDate());
     return 0;

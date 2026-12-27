@@ -8,10 +8,11 @@
 
 struct Paths {
     std::string root;       // sdmc:/switch/openkh-nx
-    std::string contents;   // sdmc:/atmosphere/contents/<program>/romfs
+    std::string contents;   // sdmc:/atmosphere/contents/<program>/romfs, or games/<id>/out on Switch 2
     const Game* g = &games()[0];
     // Each game's data is kept apart. BBS stays in the root, where it has always been
-    std::string data() const { return g == &games()[0] ? root : root + "/juegos/" + g->id; }
+    // On Switch 2 the names below games/<id>/ are the ones module-nx2 uses
+    std::string data() const { return nx2 ? root + "/games/" + g->id : g == &games()[0] ? root : root + "/juegos/" + g->id; }
     std::string mods(const Game& of) const { return root + "/mods/" + of.id; }
     std::string firstHed() const { return contents + "/" + g->first() + ".hed"; }
     std::string firstPkg() const { return contents + "/" + g->first() + ".pkg"; }
@@ -22,13 +23,13 @@ struct Paths {
     std::string install() const { return root + "/install"; }
     std::string base() const { return root + "/base/" + g->id; }
     std::string original() const { return data() + "/original.hed"; }   // index of the original first package (26 KB); its contents are inside the installed package
-    std::string kept() const { return (g == &games()[0] ? root + "/base" : data()) + "/usados"; }     // originals used by the mods, if the user asked to keep them
+    std::string kept() const { return nx2 ? data() + "/originals" : (g == &games()[0] ? root + "/base" : data()) + "/usados"; }     // originals used by the mods, if the user asked to keep them
     std::string keepFlag() const { return root + "/guardar-originales.txt"; }
     std::string previous() const { return data() + "/previous"; }
     std::string extracted() const { return root + "/extracted/" + g->id; }
     std::string work() const { return data() + "/work"; }
-    std::string enabledList() const { return data() + (g == &games()[0] ? "/mods-BBS.txt" : "/mods.txt"); }
-    std::string optionalList() const { return data() + (g == &games()[0] ? "/collection-BBS.txt" : "/collection.txt"); }
+    std::string enabledList() const { return data() + (g == &games()[0] && !nx2 ? "/mods-BBS.txt" : "/mods.txt"); }
+    std::string optionalList() const { return data() + (g == &games()[0] && !nx2 ? "/collection-BBS.txt" : "/collection.txt"); }
     std::string profiles() const { return data() + "/profiles"; }
     std::string activeProfile() const { return data() + "/profile.txt"; }
     std::string catalogs() const { return root + "/catalogs.txt"; }
@@ -40,6 +41,8 @@ struct Paths {
     std::string self;                       // the .nro that is running
     std::string languageFile() const { return root + "/idioma.txt"; }
     std::string log() const { return root + "/log.txt"; }
+    std::string need() const { return data() + "/need.bin"; }              // Switch 2: what the module has to copy
+    std::string modules() const { return sd + "/kaihen/contents/" + Nx2Folder + "/exefs"; }
 };
 
 // progress 0..1; returning false cancels
@@ -99,7 +102,7 @@ public:
     bool canRevoke() const;
     void revokeAccess();
     // Keep on the SD card the originals the mods use, to apply again without reading the game. Off by default.
-    bool keepOriginals() const { return fileExists(paths.keepFlag()); }
+    bool keepOriginals() const { return !nx2 && fileExists(paths.keepFlag()); }
     void setKeepOriginals(bool on, const Progress& cb);
     int64_t keptSize() const;
     void extractBase(const Progress& cb);                   // copies the game's pkg files to the SD card
@@ -107,6 +110,12 @@ public:
     // Installs a zip into mods/<game>/<id>. repo is empty if it doesn't come from GitHub. Returns the game it belongs to.
     const Game* installZip(const std::string& zip, const std::string& id, const std::string& repo, const Progress& cb);
     void removeMod(const std::string& id);
+    // Switch 2: asks the module for the originals the installed mods use and aren't on the card. Returns how many (-1: it doesn't know yet)
+    int askOriginals();
+    void installModule();
+    void dropOriginals();                                   // the pieces; the indexes stay
+    std::string moduleError() const;                        // why it couldn't copy everything the last time, or empty
+    bool gameUpdated() const;                               // Switch 2: what was built is for another version of the game
 
 private:
     std::vector<std::string> missing;   // mods of the profile that aren't on the SD card now

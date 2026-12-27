@@ -4,6 +4,12 @@
 #include <string>
 #include <vector>
 
+// The version for Switch 2 with kaiHEN. There the app can't read the games: a module that each game loads (module-nx2) leaves on the
+// card the originals the app asks for, and gives the game the files the app builds. It is a compile-time matter, but a variable
+// lets the desktop version test both.
+extern bool nx2;
+static const char* const Nx2Folder = "0400b08022a58000";        // kaiHEN uses one folder for the whole collection
+
 struct Game {
     const char* id;                         // as in mod.yml: "bbs", "kh1", "kh2"
     const char* title;

@@ -10,6 +10,7 @@
 #include "ui/app.h"
 #include "roots.inc"
 
+#ifndef __SWITCH2__
 // IFileSystemProxy::OpenDataStorageWithProgramIndex [7.0.0+]; libnx doesn't include it
 static Result openStorageByIndex(FsStorage* out, u8 index) {
     return serviceDispatchIn(fsGetServiceSession(), 205, index, .out_num_objects = 1, .out_objects = &out->s);
@@ -54,6 +55,8 @@ static std::string mountGame(const Game& g, const std::string& log) {
     if (ok) return "";
     return type != AppletType_Application && type != AppletType_SystemApplication ? T("You opened the app from the Album, and the game can't be read from there.") : fmt(T("The console doesn't let me read %s from here."), g.title);
 }
+
+#endif
 
 // TLS connection through the console's ssl service, which verifies the certificate and the name
 class SwitchTls : public Stream {
@@ -172,12 +175,18 @@ public:
         return R_SUCCEEDED(rc) ? out : "";
     }
     std::string openGame(Paths& p) override {
+#ifdef __SWITCH2__
+        p.contents = p.data() + "/out";         // homebrew can't read the games here: the module does it (module-nx2)
+        p.game.clear();
+        return "";
+#else
         romfsUnmount("game");
         fsdevUnmountDevice("game");
         p.contents = "sdmc:/atmosphere/contents/" + p.g->folder() + "/romfs";
         std::string err = mountGame(*p.g, p.root + "/lectura.txt");
         p.game = err.empty() ? "game:" : "";
         return err;
+#endif
     }
     bool online() override {
         if (R_FAILED(nifmInitialize(NifmServiceType_User))) return true;       // unknown: let it try
@@ -198,7 +207,8 @@ int main(int argc, char** argv) {
     appletLockExit();                       // lets it finish properly if it is closed during a write
     {
         Paths p;
-        p.root = "sdmc:/switch/openkh-nx";
+        const std::string name = nx2 ? "openkh-nx2" : "openkh-nx";
+        p.root = "sdmc:/switch/" + name;
         // Language chosen in the app; otherwise the console's (Spanish), or English for the rest
         std::string lang = "en";
         auto saved = readLines(p.languageFile());
@@ -210,7 +220,7 @@ int main(int argc, char** argv) {
         }
         setLanguage(lang);
         p.sd = "sdmc:";
-        p.self = p.root + "/openkh-nx.nro";
+        p.self = p.root + "/" + name + ".nro";
         if (argc > 0 && argv[0] && startsWith(argv[0], "sdmc:/") && endsWith(toLower(argv[0]), ".nro") && fileExists(argv[0])) p.self = argv[0];
         SwitchHost host;
         App app(host, p);

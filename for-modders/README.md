@@ -2,6 +2,9 @@
 
 A guide to bringing **KINGDOM HEARTS HD 1.5+2.5 ReMIX** mods from PC (OpenKH, patches, Lua scripts, DLLs) to the native Nintendo Switch 1 version.
 
+On Switch 2 (kaiHEN) file mods are the same. Code has to be built again with other addresses: see [7. Switch 2](7-switch-2.md).
+To convert addresses between the two consoles, use [`addresses.html`](addresses.html).
+
 It comes from real ports: Mirage Arena Reborn, BBS KH2-Style, Improved Camera and the KH1 and KH2 Spanish Mix.
 
 ## Where to start
@@ -16,7 +19,7 @@ Look at what the mod contains. If it mixes several things, port each part separa
 | A `.dll` | Yes, with its source code. Without it, very hard | [3. DLLs and code](3-dlls-and-code.md) |
 | A PC memory address | You have to find the equivalent one | [4. Finding addresses](4-finding-addresses.md) |
 
-Then: [5. Testing and publishing](5-testing-and-publishing.md) and [6. Known errors](6-known-errors.md).
+Then: [5. Testing and publishing](5-testing-and-publishing.md), [6. Known errors](6-known-errors.md) and [7. Switch 2](7-switch-2.md).
 
 For new Birth by Sleep `.arc` files there is also a tool, [`texture-table.html`](texture-table.html): download it and open it in your browser.
 

@@ -86,13 +86,13 @@ std::vector<std::string> Mod::notes() const {
     int code = 0;
     for (auto& l : loose) code += l.find("/exefs") != std::string::npos;
     if (code) r.push_back(T("It has code that runs with the game. Install it only if you trust its author."));
-    if (!rejected.empty()) r.push_back(fmt(T("%d atmosphere file(s) not allowed: %s"), (int)rejected.size(), rejected[0].c_str()));
+    if (!rejected.empty()) r.push_back(fmt(T("%d loose file(s) not allowed: %s"), (int)rejected.size(), rejected[0].c_str()));
     if (assets.empty() && loose.empty()) r.push_back(T("The mod has no files."));
     return r;
 }
 
 std::vector<std::string> packageFolders() {
-    std::vector<std::string> r{"atmosphere"};
+    std::vector<std::string> r{"atmosphere", "kaihen"};
     for (auto& g : games()) r.insert(r.end(), g.packages.begin(), g.packages.end());
     return r;
 }
@@ -122,9 +122,18 @@ Mod parseMod(const Bytes& yml, const std::string& id) {
     return m;
 }
 
+static const std::string OnNx2 = std::string("kaihen/contents/") + Nx2Folder + "/";
+
 bool looseAllowed(const std::string& path) {
     if (!safeRelative(path)) return false;
     std::string p = toLower(path);
+    if (startsWith(p, "kaihen/")) {
+        if (startsWith(p, "kaihen/exefs_patches/")) return endsWith(p, ".ips") && std::count(p.begin(), p.end(), '/') == 3;
+        if (!startsWith(p, OnNx2.c_str())) return false;
+        std::string r = p.substr(OnNx2.size());
+        if (startsWith(r, "exefs/")) return r.find('/', 6) == std::string::npos && r != "exefs/subsdk9";        // the app's own module
+        return startsWith(r, "romfs/") && !endsWith(r, ".hed") && !endsWith(r, ".pkg");
+    }
     // Only executable patches and files of the collection; never system modules or other games
     if (startsWith(p, "atmosphere/exefs_patches/")) return endsWith(p, ".ips") && std::count(p.begin(), p.end(), '/') == 3;
     if (!startsWith(p, "atmosphere/contents/010090c02297800") || p.size() < 38 || p[36] != '/') return false;
@@ -134,6 +143,11 @@ bool looseAllowed(const std::string& path) {
     if (!endsWith(r, ".hed") && !endsWith(r, ".pkg")) return true;
     for (const char* k : {"romfs/bbs_", "romfs/kh1_", "romfs/kh2_"}) if (startsWith(r, k)) return false;     // that goes in mod.yml
     return true;
+}
+
+// The loose romfs files of the Switch 1 version are in the same place on Switch 2
+std::string loosePlace(const std::string& f) {
+    return nx2 && startsWith(f, "atmosphere/") ? OnNx2 + f.substr(37) : f;
 }
 
 Mod loadMod(const std::string& path, const std::string& id, const Game& g) {
@@ -155,8 +169,18 @@ Mod loadMod(const std::string& path, const std::string& id, const Game& g) {
             }
         } else loadPcPatch(m);
         std::vector<std::string> l;
-        if (dirExists(path + "/atmosphere")) listFilesRecursive(path + "/atmosphere", "", l);
-        for (auto& f : l) (looseAllowed("atmosphere/" + f) ? m.loose : m.rejected).push_back("atmosphere/" + f);
-    } catch (const std::exception& e) { m.error = e.what(); m.assets.clear(); }
+        // Each console has its folder. The code of one doesn't work on the other: the games' executables are different
+        const std::string mine = nx2 ? "kaihen" : "atmosphere";
+        if (dirExists(path + "/" + mine)) listFilesRecursive(path + "/" + mine, "", l);
+        for (auto& f : l) (looseAllowed(mine + "/" + f) ? m.loose : m.rejected).push_back(mine + "/" + f);
+        if (nx2 && l.empty() && dirExists(path + "/atmosphere")) {
+            listFilesRecursive(path + "/atmosphere", "", l);
+            for (auto& f : l) if (startsWith(f, "exefs_patches/") || f.find("/exefs/") != std::string::npos) throw Error(T("It has code for the Switch 1 version only, and it can't be used on Switch 2."));
+            for (auto& f : l) if (looseAllowed("atmosphere/" + f) && f.size() > 26 && !endsWith(f, ".hed") && !endsWith(f, ".pkg")) m.loose.push_back("atmosphere/" + f);
+        } else if (!nx2 && !dirExists(path + "/atmosphere") && dirExists(path + "/kaihen")) {
+            listFilesRecursive(path + "/kaihen", "", l);
+            for (auto& f : l) if (startsWith(f, "exefs_patches/") || f.find("/exefs/") != std::string::npos) throw Error(T("It has code for the Switch 2 version only, and it can't be used on Switch 1."));
+        }
+    } catch (const std::exception& e) { m.error = e.what(); m.assets.clear(); m.loose.clear(); }
     return m;
 }

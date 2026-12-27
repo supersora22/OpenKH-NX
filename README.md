@@ -1,4 +1,4 @@
-# OpenKH-NX 0.9.3
+# OpenKH-NX 0.9.4
 
 By **supersora22**.
 
@@ -8,7 +8,7 @@ It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on t
 > Unofficial fan project, not affiliated with or endorsed by Square Enix, Disney or Nintendo.
 > I'm not part of the original OpenKH team either: this is a separate project based on their work, so please don't
 > report its problems to them.
-> You need your own copy of the game and a Switch with Atmosphère.
+> You need your own copy of the game and a Switch with Atmosphère, or a Switch 2 with kaiHEN ([see below](#switch-2-kaihen)).
 
 ## Getting started
 
@@ -32,6 +32,30 @@ Each game has its own mods, profiles and list, and applying one doesn't touch th
 
 If two mods change the same file, the one higher in the list wins, as on PC. The app marks the mod that loses something with
 "Conflict"; `X` shows which files they are and who wins.
+
+## Switch 2 (kaiHEN)
+
+There is a separate app, `openkh-nx2.nro`, for the **native Switch 2 version** of the collection. Both can be on the same SD card: they don't share anything.
+
+> **Experimental.** The technique has been tried on a console, but the finished app hasn't yet.
+
+1. Copy `openkh-nx2.nro` from [Releases](https://github.com/supersora22/OpenKH-NX/releases) to `/switch/openkh-nx2/`. It needs kaiHEN with LayeredFS working.
+2. Hold **R** on the KINGDOM HEARTS icon until the homebrew menu appears, and open it. If the game starts instead, close it and do it again: kaiHEN needs that the first time.
+3. Get mods and turn them on as above, and press `+`.
+4. The first time it asks you to open the game once. Do it without R and wait for the title screen; it can stay black for a while. Then close the game, open the app again and press `+`.
+5. Start the game normally.
+
+Homebrew can't read the games there, so the app installs a small module that each game loads. It copies to the SD card only the original files your
+mods use, and gives the game the modified ones. Step 4 is only needed again for mods that change other files, or if the game is updated.
+
+What is different:
+
+- Everything is in `/switch/openkh-nx2/`: mods in `mods/<game>/`, what it builds in `games/<game>/out/` and the originals in `games/<game>/originals/`.
+- The mods' loose files go to kaiHEN's folders, `/kaihen/contents/0400b08022a58000/` and `/kaihen/exefs_patches/`. The three games share the first one.
+- The module is `/kaihen/contents/0400b08022a58000/exefs/subsdk9`. If you stop using the app, use Remove all mods in each game and delete that file.
+- `games/<game>/module.txt` says what the module did the last time the game was opened.
+- File mods are the same for both consoles. Mods with code (`subsdk`, `.ips`) need a build for each one, see [Publishing your mod](#publishing-your-mod-on-github).
+- It can't extract game files.
 
 ## Language
 
@@ -67,16 +91,20 @@ Whatever you change in the Mods tab is saved only in the active profile. The gam
 
 ## Publishing your mod on GitHub
 
-A mod is a public repository with this layout (the same as OpenKH, plus `atmosphere`):
+A mod is a public repository with this layout (the same as OpenKH, plus `atmosphere` and `kaihen`):
 
 ```
 mod.yml          title, author, description, game: bbs, kh1 or kh2, and assets
 icon.png         optional
 preview.png      optional
 assets/...       the files mod.yml refers to
-atmosphere/      optional, Switch only
+atmosphere/      optional, Switch 1 only
   contents/010090C022978004/exefs/subsdk2
   contents/010090C022978004/romfs/mymod/config.txt
+  exefs_patches/My mod/<BUILDID>.ips
+kaihen/          optional, Switch 2 only
+  contents/0400b08022a58000/exefs/subsdk2
+  contents/0400b08022a58000/romfs/mymod/config.txt
   exefs_patches/My mod/<BUILDID>.ips
 ```
 
@@ -89,6 +117,9 @@ atmosphere/      optional, Switch only
   (`kh1_first/remastered/...`, `bbs_first/original/...`). This only works in OpenKH-NX, not on PC.
 - The `atmosphere` folder uses `010090C022978001` for Kingdom Hearts, `010090C022978003` for Kingdom Hearts II and `010090C022978004` for Birth by Sleep.
 - In `atmosphere`, only this collection's `exefs` and `romfs` and `exefs_patches/<name>/*.ips` are accepted.
+- Each app only uses its console's folder, so the same repository can have both. On Switch 2, if there is no `kaihen` folder, the loose `romfs` files in
+  `atmosphere` are used too, and a mod with code only for Switch 1 can't be turned on.
+- In `kaihen`, `exefs/subsdk9` is taken by the app's module. All the games of the collection load the modules in `exefs`: check the program ID in yours.
 - `.txt`, `.ini`, `.cfg`, `.json` and `.toml` files in `romfs` are treated as settings: if the user changes them, they are kept.
 
 ### Getting your mod listed
@@ -166,7 +197,8 @@ layout OpenKH uses on PC. Extracting all of Birth by Sleep takes about 9.6 GB an
 | `copy` (including `type: internal`), `bbsarc` (BBS), `kh1ardresource` (KH1), `multi`, `required`, `platform`, `game` | Yes |
 | `remastered/...`, `raw/...`, collections with options | Yes |
 | Patches with `bbs_first/original/...`, `kh1_first/original/...` or `kh2_first/original/...` folders | Yes |
-| Mods with an `atmosphere` folder (`subsdk`, `.ips`, `romfs`) | Yes |
+| Mods with an `atmosphere` folder (`subsdk`, `.ips`, `romfs`) | Yes, on Switch 1 |
+| Mods with a `kaihen` folder | Yes, on Switch 2 |
 | PC Lua scripts and DLLs | No: skipped with a warning |
 | `binarc`, `kh2msg` (not in Japanese), `imgd`, `imgz`, `fac` (KH2) | Yes |
 | `listpatch` (KH2): `trsr`, `item`, `fmlv`, `lvup`, `bons`, `atkp`, `lvpm`, `objentry`, `plrp`, `cmd`, `enmp`, `sklt`, `przt`, `magc`, `btlv`, `vtbl`, `limt`, `memt`, `fmab`, `prty` | Yes |
@@ -176,6 +208,9 @@ layout OpenKH uses on PC. Extracting all of Birth by Sleep takes about 9.6 GB an
 ## Building
 
 Run `build.bat` in `code` (it needs devkitPro's `switch-dev` and `switch-zlib`).
+For the Switch 2 version, install [libounce](https://github.com/ouncebrew/libounce) and run `make NX2=1`. The module that the games load is in
+`code/module-nx2`; it is already inside the app, and its `build.sh` builds it again.
+
 `code/tools/build-cli.sh` makes a desktop version to test mods without the console.
 
 ## Licenses

@@ -1,7 +1,10 @@
 #include "update.h"
+#include "game.h"
 #include <cstring>
 
-static const char* const Url = "https://github.com/supersora22/OpenKH-NX/releases/latest/download/openkh-nx.nro";
+static const char* const Url = "https://github.com/supersora22/OpenKH-NX/releases/latest/download/";
+// Each console has its file in the same release
+static std::string url() { return std::string(Url) + (nx2 ? "openkh-nx2.nro" : "openkh-nx.nro"); }
 
 // The version that counts is the one in the file itself, whatever the tag on GitHub is called
 std::string nroVersion(const Bytes& b) {
@@ -12,7 +15,7 @@ std::string nroVersion(const Bytes& b) {
     uint64_t off = rd<uint64_t>(b, a + 0x18), size = rd<uint64_t>(b, a + 0x20);
     if (size != 0x4000 || off > b.size() - a || b.size() - a - off < size) throw bad();
     const char* n = (const char*)&b[a + off];
-    if (strncmp(n, "OpenKH-NX", 0x200)) throw bad();
+    if (strncmp(n, nx2 ? "OpenKH-NX2" : "OpenKH-NX", 0x200)) throw bad();
     std::string v(n + 0x3060, strnlen(n + 0x3060, 16));
     if (v.empty() || v.find_first_not_of("0123456789.") != std::string::npos) throw bad();
     return v;
@@ -31,7 +34,7 @@ bool newerVersion(const std::string& a, const std::string& b) {
 }
 
 std::string latestVersion(const Connector& net) {
-    const std::string to = httpLocation(net, Url), mark = "/releases/download/";
+    const std::string to = httpLocation(net, url()), mark = "/releases/download/";
     size_t a = to.find(mark), b = a == std::string::npos ? a : to.find('/', a + mark.size());
     if (b == std::string::npos) return "";
     std::string tag = to.substr(a + mark.size(), b - a - mark.size());
@@ -41,7 +44,7 @@ std::string latestVersion(const Connector& net) {
 
 AppRelease fetchApp(const Connector& net, const Progress& cb) {
     AppRelease r;
-    httpGet(net, Url, [&](const uint8_t* d, size_t n, int64_t total) {
+    httpGet(net, url(), [&](const uint8_t* d, size_t n, int64_t total) {
         if (r.nro.size() + n > (32u << 20)) throw Error(T("Answer too big"));
         r.nro.insert(r.nro.end(), d, d + n);
         if (!cb(T("Downloading the latest version"), total > 0 ? (float)r.nro.size() / total : 0.5f)) throw Cancelled();

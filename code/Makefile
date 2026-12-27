@@ -7,7 +7,13 @@ $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/de
 endif
 
 TOPDIR ?= $(CURDIR)
+# make NX2=1 builds the Switch 2 version, with libounce (https://github.com/ouncebrew/libounce)
+export NX2
+ifeq ($(NX2),1)
+include $(DEVKITPRO)/libounce/switch2_rules
+else
 include $(DEVKITPRO)/libnx/switch_rules
+endif
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -37,11 +43,17 @@ include $(DEVKITPRO)/libnx/switch_rules
 #   of a homebrew executable (.nro). This is intended to be used for sysmodules.
 #   NACP building is skipped as well.
 #---------------------------------------------------------------------------------
+ifeq ($(NX2),1)
+TARGET		:=	openkh-nx2
+APP_TITLE	:=	OpenKH-NX2
+BUILD		:=	build-nx2
+else
 TARGET		:=	openkh-nx
 APP_TITLE	:=	OpenKH-NX
+BUILD		:=	build
+endif
 APP_AUTHOR	:=	supersora22
 APP_VERSION	:=	$(shell sed -n 's/^.define APP_VERSION "\(.*\)"/\1/p' $(TOPDIR)/source/core/version.h)
-BUILD		:=	build
 SOURCES		:=	source source/core source/ui source/third_party/libyaml
 DATA		:=	data
 INCLUDES	:=	source/third_party/libyaml
@@ -60,9 +72,13 @@ CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DYAML_VERSION_MAJOR=0 -DYAML_VERSION_MINOR=2 
 CXXFLAGS	:= $(CFLAGS) -std=gnu++17
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
+ifeq ($(NX2),1)
+LIBS	:= -lz -lounce_core
+else
 LIBS	:= -lz -lnx
+endif
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing

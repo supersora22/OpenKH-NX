@@ -15,7 +15,7 @@ static const int64_t MaxPkg = 0xFFF00000;   // FAT32 limit
 void Library::prepareFolders() {
     for (auto& d : {paths.mods(), paths.install(), paths.base(), paths.profiles()}) mkdirs(d);
     gameClean = !paths.game.empty() && !fileExists(paths.firstHed()) && !fileExists(paths.firstPkg());
-    if (!keepOriginals()) removeTree(paths.kept());
+    if (!nx2 && !keepOriginals()) removeTree(paths.kept());
     dropCopies();
 }
 
@@ -210,6 +210,7 @@ bool Library::upToDate() const {
     auto l = readLines(paths.applied());
     if (s == InstallState::Incomplete) return false;
     if (l.size() < 2) return enabledCount() == 0 && s != InstallState::Ours;
+    if (s == InstallState::Ours && gameUpdated()) return false;
     return l[0] == signature() && (l[1] != "pkg" || s == InstallState::Ours);
 }
 
@@ -256,6 +257,10 @@ void Library::dropCopies() {
 std::pair<std::string, std::string> Library::locate(const char* pk) const {
     std::vector<std::pair<std::string, std::string>> c;
     std::string n = std::string("/") + pk;
+    if (nx2) {
+        if (fileExists(paths.kept() + n + ".hed") && fileSize(paths.kept() + n + ".len") == 8) return {paths.kept() + n, Kept};
+        return {"", ""};
+    }
     if (!strcmp(pk, paths.g->first())) c.push_back({paths.previous() + n, "mod installed by hand"});
     else c.push_back({paths.contents + n, "mod installed by hand"});
     c.push_back({paths.base() + n, "copy on the SD card"});
@@ -286,6 +291,7 @@ std::string Library::describeBase() {
         else from.insert(T(l.second == Own ? "game" : l.second.c_str()));
     }
     if (!missing.empty()) throw Error(T("I can't read the game"));
+    if (nx2) return T("the copy the game saved");
     for (auto& f : from) s += (s.empty() ? "" : " + ") + f;
     return s;
 }
@@ -294,6 +300,7 @@ std::vector<std::unique_ptr<Package>> Library::openBase() {
     std::vector<std::unique_ptr<Package>> r;
     for (auto pk : paths.g->packages) {
         auto l = locate(pk);
+        if (l.first.empty() && nx2) { askOriginals(); throw NeedGame(T("The originals your mods use aren't on the card yet.")); }
         if (l.first.empty())
             throw Error(T("I can't read the game. Press + in the mod list to see how to fix it."));
         r.push_back(std::make_unique<Package>());
@@ -305,7 +312,7 @@ std::vector<std::unique_ptr<Package>> Library::openBase() {
     }
     // If the mounted romfs already has our patch, building on top would pile up mods.
     State s = readState(paths.state());
-    if (s.ok && hex(r[0]->hedMd5) == s.hed)
+    if (!nx2 && s.ok && hex(r[0]->hedMd5) == s.hed)
         throw Error(T("The game is being read with the mods already in. Use 'Remove all mods', close the app and open it again."));
     return r;
 }
@@ -375,7 +382,7 @@ std::vector<Conflict> Library::conflicts() const {
                 put(m, g + "|", src, g);
             }
         }
-        for (auto& f : m->loose) put(m, ":" + toLower(f), m->path + "/" + f, f);
+        for (auto& f : m->loose) put(m, ":" + toLower(loosePlace(f)), m->path + "/" + f, f);
     }
     std::vector<Conflict> r;
     for (auto& h : hits) r.push_back({h.first.first->id, h.first.second->id, h.second});
@@ -584,7 +591,7 @@ void setName(RemEntry& e, const std::string& n) {
 }
 
 // Builds and writes a game file. Returns the bytes written.
-int32_t writeAsset(File& out, int64_t pos, const std::string& name, Replacement& r, Package* pk, const HedEntry* e, int32_t& actual, BuildResult& res, const Game& g) {
+int32_t writeAsset(File& out, int64_t at, const std::string& name, Replacement& r, Package* pk, const HedEntry* e, int32_t& actual, BuildResult& res, const Game& g) {
     const bool bbs = !strcmp(g.id, "bbs"), kh2 = !strcmp(g.id, "kh2");
     if (!r.raw.empty() && r.original.empty() && r.hd.empty()) {
         Bytes b = readFile(r.raw);
@@ -714,7 +721,7 @@ int32_t writeAsset(File& out, int64_t pos, const std::string& name, Replacement&
     for (auto& x : r.hd) if (!usedNames.count(x.first)) res.warnings.push_back(name + T(": the game doesn't use the HD asset ") + x.first + T("; skipped"));
     if (!changed && usedNames.empty()) throw Error(T("no HD asset matches"));
 
-    out.seek(pos);          // `out` can also be where it has just been read from
+    out.seek(at);           // `out` can also be where it has just been read from
     out.write(&h, 16);
     if (!rem.empty()) out.write(rem.data(), rem.size() * 48);
     out.write(body.data(), body.size());
@@ -747,6 +754,7 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
     for (auto* m : on) for (auto& a : m->assets) anyAsset |= !isScript(a.name);
     if (!anyAsset) {        // loose files only: no need to touch the pkg files
         restorePackage();
+        if (nx2) installModule();       // it also gives the game the loose files
         deploy(on, res, cb);
         res.mods = (int)on.size();
         markApplied(false);
@@ -767,6 +775,7 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
             }
             if (lacks) who += (who.empty() ? "" : ", ") + m->title;
         }
+        if (!who.empty() && nx2) { askOriginals(); throw NeedGame(T("The originals your mods use aren't on the card yet.")); }
         if (!who.empty()) {
             if (adopted) restorePackage();      // puts back the mod that was already there
             throw NeedGame(T("These use files that haven't been read from the game yet: ") + who + T(". Open the app once holding R on the KINGDOM HEARTS icon and press + again. Nothing was changed."));
@@ -788,11 +797,13 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
 
     // 2. Starting point: a full copy of the original pkg, with the changes added at the end
     Package& first = *base[0];
+    if (nx2) first.pkgSize = rd<int64_t>(readFile(paths.kept() + "/" + paths.g->first() + ".len"), 0);
+    const int64_t shift = nx2 ? first.pkgSize : 0;      // on Switch 2 only what goes after the original is written: the module joins them
     std::string pkgOut = paths.firstPkg(), hedOut = paths.firstHed();
     State st = readState(paths.state());
-    bool reuse = !fromScratch && st.ok && st.base == hex(first.hedMd5) && st.baseSize == first.pkgSize && fileSize(pkgOut) >= first.pkgSize;
+    bool reuse = !nx2 && !fromScratch && st.ok && st.base == hex(first.hedMd5) && st.baseSize == first.pkgSize && fileSize(pkgOut) >= first.pkgSize;
     std::string target = reuse ? pkgOut : pkgOut + ".tmp";
-    int64_t need = (reuse ? 0 : first.pkgSize) + (64 << 20), avail = freeSpace(paths.contents);
+    int64_t need = (reuse || nx2 ? 0 : first.pkgSize) + (64 << 20), avail = freeSpace(paths.contents);
     if (avail >= 0 && avail < need) throw Error(fmt(T("Not enough space on the SD card: %d MB free are needed."), (int)(need >> 20)));
 
     const bool own = reuse && first.pkgPath == pkgOut;      // reading and writing the same file
@@ -811,11 +822,13 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
             out.truncate(first.pkgSize);
         } else {
             out.open(target, "wb");
+            if (!nx2) {
             File in(first.pkgPath, "rb");
             copyRange(in, out, first.pkgSize, [&](int64_t d) { step(T("Copying the original package"), 0.2f + 0.4f * d / first.pkgSize); });
+            }
         }
         int64_t pos = first.pkgSize;
-        out.seek(pos);
+        out.seek(pos - shift);
         if (pos & 15) { uint8_t z[16] = {}; out.write(z, 16 - (pos & 15)); pos = align16(pos); }
         std::vector<std::string> done;
         size_t n = 0;
@@ -824,22 +837,22 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
             Package* pk = nullptr;
             const HedEntry* e = p.find(f.first, &pk);
             HedEntry ne{md5(f.first), pos, 0, 0};
-            try { ne.dataLength = writeAsset(out, pos, f.first, f.second, pk, e, ne.actualLength, res, *paths.g); }
+            try { ne.dataLength = writeAsset(out, pos - shift, f.first, f.second, pk, e, ne.actualLength, res, *paths.g); }
             catch (const std::exception& ex) {
                 p.warn(f.first + ": " + ex.what());
-                out.seek(pos);          // discards anything left half done
+                out.seek(pos - shift);  // discards anything left half done
                 continue;
             }
             pos += ne.dataLength;
-            if (pos > MaxPkg) throw Error(T("The package is over 4 GB. Turn off some mod."));
+            if (pos - shift > MaxPkg) throw Error(T("The package is over 4 GB. Turn off some mod."));
             auto it = index.find(ne.name);
             if (it == index.end()) { index.emplace(ne.name, hed.size()); hed.push_back(ne); } else hed[it->second] = ne;
             (e ? res.replaced : res.added)++;
             done.push_back(f.first);
         }
         if (done.empty()) throw Error(T("No file could be applied. See log.txt."));
-        out.seek(pos);
-        out.truncate(pos);
+        out.seek(pos - shift);
+        out.truncate(pos - shift);
         out.close();
         first.share(nullptr);           // closed: it isn't read any more and may have to be replaced
 
@@ -848,7 +861,7 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
         writeFile(hedTmp, hed.data(), hed.size() * sizeof(HedEntry));
         {
             Package chk;
-            chk.open(hedTmp, target);
+            if (nx2) chk.openRest(hedTmp, target, shift); else chk.open(hedTmp, target);
             n = 0;
             for (auto& name : done) {
                 step(T("Checking"), 0.9f + 0.09f * n++ / done.size());
@@ -863,18 +876,25 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
         std::string s = hex(md5(hed.data(), hed.size() * sizeof(HedEntry))) + "\n" + hex(first.hedMd5) + "\n" + fmt("%lld\n", (long long)first.pkgSize);
         remove(hedOut.c_str());
         writeFile(paths.state(), s.data(), s.size());
+        if (nx2) remove((paths.contents + "/info.bin").c_str());
         if (!reuse) moveFile(target, pkgOut);
         moveFile(hedTmp, hedOut);
+        if (nx2) {      // last: without it the module doesn't use the other two
+            struct { char magic[8]; uint64_t hash; int64_t base, rest, hed; } info = {{'O', 'K', 'N', 'X', 'O', 'U', 'T', '1'}, 0xcbf29ce484222325, shift, fileSize(pkgOut), fileSize(hedOut)};
+            for (uint8_t c : readFile(first.hedPath)) info.hash = (info.hash ^ c) * 0x100000001b3;
+            writeFile(paths.contents + "/info.bin", &info, sizeof info);
+        }
     } catch (...) {
         if (!reuse) remove(target.c_str());
         remove((hedOut + ".tmp").c_str());
         throw;
     }
 
+    if (nx2) installModule();
     deploy(on, res, cb);
     markApplied(true);
     dropCopies();
-    std::string log = fmt(T("%d mods, %d files changed, %d new, %d HD assets, %d files in atmosphere\n"), res.mods, res.replaced, res.added, res.hd, res.loose);
+    std::string log = fmt(T("%d mods, %d files changed, %d new, %d HD assets, %d loose files\n"), res.mods, res.replaced, res.added, res.hd, res.loose);
     for (auto& f : p.files) log += "  " + f.first + "\n";
     if (!res.warnings.empty()) log += T("\nWarnings:\n");
     for (auto& w : res.warnings) log += "  " + w + "\n";
@@ -917,10 +937,10 @@ void Library::deploy(const std::vector<const Mod*>& on, BuildResult& res, const 
     std::map<std::string, std::pair<std::string, const Mod*>> want;    // destination -> source
     for (size_t i = on.size(); i-- > 0;)
         for (auto& f : on[i]->loose) {
-            want[f] = {on[i]->path + "/" + f, on[i]};
+            want[loosePlace(f)] = {on[i]->path + "/" + f, on[i]};
         }
     if (old.empty() && want.empty()) return;
-    if (paths.sd.empty()) { if (!want.empty()) res.warnings.push_back(T("The atmosphere files weren't installed")); return; }
+    if (paths.sd.empty()) { if (!want.empty()) res.warnings.push_back(T("The loose files weren't installed")); return; }
     std::string bak = paths.previous() + "/files/", sd = paths.sd + "/";
     auto store = [&](const std::map<std::string, Entry>& m) {
         std::string s;
@@ -971,6 +991,7 @@ void Library::deploy(const std::vector<const Mod*>& on, BuildResult& res, const 
 void Library::restorePackage() {
     auto s = installState();
     if (s == InstallState::Foreign) return;
+    if (nx2) remove((paths.contents + "/info.bin").c_str());
     remove(paths.firstHed().c_str());
     // If the originals are kept, the package is trimmed and set aside instead of deleted: that way other mods can be applied without reading the game
     State st = readState(paths.state());
@@ -1047,9 +1068,9 @@ void Library::keepUsed(std::vector<std::unique_ptr<Package>>& base, const Progre
 
 int64_t Library::keptSize() const {
     int64_t n = 0;
-    for (size_t i = 1; i < paths.g->packages.size(); i++) {
+    for (size_t i = nx2 ? 0 : 1; i < paths.g->packages.size(); i++) {
         std::string d = paths.kept() + "/" + paths.g->packages[i];
-        n += std::max<int64_t>(0, fileSize(d + ".hed"));
+        if (!nx2) n += std::max<int64_t>(0, fileSize(d + ".hed"));
         for (auto& f : listDir(d)) n += std::max<int64_t>(0, fileSize(d + "/" + f.name));
     }
     return n;
@@ -1066,6 +1087,77 @@ void Library::setKeepOriginals(bool on, const Progress& cb) {
     if (paths.game.empty()) return;             // they will be saved the next time mods are applied with the game at hand
     auto base = openBase();
     keepUsed(base, cb);
+}
+
+// ---------------------------------------------------------------- Switch 2
+
+static const uint8_t Module[] = {
+#include "module_nx2.inc"
+};
+static const char ModuleMark[] = "OpenKH-NX";
+
+void Library::installModule() {
+    if (paths.sd.empty()) return;
+    const Bytes now(Module, Module + sizeof Module);
+    const std::string p = paths.modules() + "/subsdk9";
+    if (fileExists(p)) {
+        Bytes b = readFile(p);
+        if (b == now) return;
+        if (std::search(b.begin(), b.end(), ModuleMark, ModuleMark + sizeof ModuleMark - 1) == b.end())
+            throw Error(fmt(T("There is a module from another mod in %s. Remove it to use the app."), p.c_str()));
+    }
+    mkdirs(paths.modules());
+    replaceChecked(p, now);
+}
+
+void Library::dropOriginals() { for (auto pk : paths.g->packages) removeTree(paths.kept() + "/" + pk); }
+
+std::string Library::moduleError() const {
+    std::string r;
+    if (nx2) for (auto& l : readLines(paths.data() + "/module.txt")) if (startsWith(l, "error ")) r = l.substr(6);
+    return r;
+}
+
+bool Library::gameUpdated() const {
+    const std::string hed = paths.kept() + "/" + paths.g->first() + ".hed", len = paths.kept() + "/" + paths.g->first() + ".len", info = paths.contents + "/info.bin";
+    if (!nx2 || !fileExists(hed) || fileSize(len) != 8 || fileSize(info) != 40) return nx2;
+    return fileMd5(hed) != readState(paths.state()).base || rd<int64_t>(readFile(len), 0) != rd<int64_t>(readFile(info), 16);
+}
+
+int Library::askOriginals() {
+    std::set<Md5> want;
+    for (auto& m : mods) if (m.error.empty() && m.fits()) for (auto& n : gameFiles(m, true)) want.insert(md5(n));
+    std::vector<Package> index;
+    for (auto pk : paths.g->packages) {
+        auto l = locate(pk);
+        if (l.first.empty()) break;
+        index.emplace_back();
+        index.back().openKept(l.first + ".hed", l.first);
+        index.back().label = pk;
+    }
+    const bool known = index.size() == paths.g->packages.size();
+    Bytes b{'O', 'K', 'N', 'X', 'N', 'E', 'E', 'D', 0, 0, 0, 0, 0, 0, 0, 0};
+    uint32_t n = 0;
+    std::vector<std::set<std::string>> used(index.size());
+    for (auto& w : want) {
+        if (known) {
+            size_t i = 0;
+            const HedEntry* e = nullptr;
+            while (i < index.size() && !(e = index[i].find(w))) i++;
+            if (!e) continue;                       // not in the game: there is nothing to copy
+            used[i].insert(hex(w) + ".bin");
+            if (index[i].has(*e)) continue;
+        }
+        if (n < 16384) { b.insert(b.end(), w.begin(), w.end()); n++; }      // what the module takes at once
+    }
+    if (known) for (size_t i = 0; i < index.size(); i++)        // whatever no mod uses any more
+        for (auto& f : listDir(paths.kept() + "/" + index[i].label)) if (!used[i].count(f.name)) remove((paths.kept() + "/" + index[i].label + "/" + f.name).c_str());
+    if (known && !n) { remove(paths.need().c_str()); return 0; }
+    memcpy(&b[8], &n, 4);
+    mkdirs(paths.data());
+    writeFile(paths.need(), b.data(), b.size());
+    installModule();
+    return known ? (int)n : -1;
 }
 
 void Library::extractBase(const Progress& cb) {
@@ -1168,7 +1260,7 @@ const Game* Library::installZip(const std::string& src, const std::string& id, c
                     if (p != std::string::npos && (p == 0 || e.name[p - 1] == '/')) consider(e.name.substr(0, p));
                 }
         if (!found) {
-            throw Error(T("it has no mod.yml and no package (bbs_first, kh1_first...) or atmosphere folders"));
+            throw Error(T("it has no mod.yml and no package (bbs_first, kh1_first...), atmosphere or kaihen folders"));
         }
         int64_t total = 1, done = 0;
         for (auto& e : z.entries) total += e.size;

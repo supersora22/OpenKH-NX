@@ -24,7 +24,7 @@ void App::start() {
     catch (const std::exception& e) { message(T("The SD card can't be used"), {e.what()}, true); startCheck = false; return; }
     if (state == InstallState::Incomplete)
         message(T("The last build didn't finish"), {T("Press + to build again, or use Settings > Remove all mods."), T("Don't start the game until you do.")}, true);
-    else if (!baseError.empty() && lib.access() == Library::Access::Missing) noGame();      // if the permission is already there, a warning when applying is enough
+    else if (!nx2 && !baseError.empty() && lib.access() == Library::Access::Missing) noGame();      // if the permission is already there, a warning when applying is enough
 }
 
 void App::askUpdate(const std::string& version) {
@@ -102,10 +102,31 @@ void App::useGame(const Game& g) {
     if (screen == Screen::Message) return;      // a warning came up
     if (home == Screen::Catalog) openCatalog();
     else if (home == Screen::Profiles) openProfiles(lib.profile);
-    else if (!baseError.empty() && lib.access() == Library::Access::Missing) noGame();
+    else if (!nx2 && !baseError.empty() && lib.access() == Library::Access::Missing) noGame();
+}
+
+std::string App::here(std::string t) const {
+    const std::string a = "/switch/openkh-nx/";
+    size_t i = nx2 ? t.find(a) : std::string::npos;
+    return i == std::string::npos ? t : t.replace(i, a.size(), "/switch/openkh-nx2/");
+}
+
+void App::waitGame() {
+    std::vector<std::string> l;
+    if (const std::string e = lib.moduleError(); !e.empty()) { l.push_back(T("The last time, the game couldn't copy them. Check that the SD card has free space. The error was: ") + e); l.push_back(""); }
+    l.push_back(fmt(T("Your mods change files of %s that aren't on the SD card yet. The game itself copies them, only once:"), lib.paths.g->title));
+    l.push_back("");
+    l.push_back(T("1. Leave the app and start the game normally, without holding R."));
+    l.push_back(T("2. Wait for the title screen. It can stay black while it copies: don't close it."));
+    l.push_back(T("3. Close the game, open this app again and press +."));
+    message(T("Open the game once"), l);
 }
 
 void App::noGame() {
+    if (nx2) {
+        try { lib.askOriginals(); waitGame(); } catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); }
+        return;
+    }
     if (lib.access() == Library::Access::Missing) {
         ask(T("Read the collection's files?"), "", [this] {
             run(T("Granting permission"), [&](const Progress&) {
@@ -126,6 +147,7 @@ void App::refresh() {
     changed();
     baseError.clear(); baseText.clear();
     try { baseText = lib.describeBase(); } catch (const std::exception& e) { baseError = e.what(); }
+    kept = nx2 && baseError.empty() ? (int)((lib.keptSize() + (1 << 20) - 1) >> 20) : 0;
     sel = std::clamp(sel, 0, std::max(0, (int)lib.mods.size() - 1));
     outdated.clear();
     if (!heads.empty()) for (auto& m : lib.sources()) { auto h = heads.find(toLower(m.repo)); if (h != heads.end() && h->second != m.commit) outdated.insert(m.game); }
@@ -168,6 +190,7 @@ void App::run(const std::string& title, const std::function<void(const Progress&
     };
     screen = home;
     try { job(cb); }
+    catch (const NeedGame& e) { if (nx2) waitGame(); else message(T("It couldn't be completed"), {e.what()}, true); }
     catch (const Cancelled&) { message(T("Cancelled"), {T("The operation wasn't completed.")}); }
     catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); }
     host.busy(false);
@@ -181,7 +204,7 @@ void App::build(bool scratch) {
         std::vector<std::string> l;
         if (!r.mods) l.push_back(T("No mods are on: the game is left without mods from this app."));
         else l.push_back(fmt(T("Mods applied: %d. Files changed: %d. New: %d. HD assets: %d."), r.mods, r.replaced, r.added, r.hd));
-        if (r.loose) l.push_back(fmt(T("Files installed in atmosphere: %d."), r.loose));
+        if (r.loose) l.push_back(fmt(T("Loose files installed: %d."), r.loose));
         l.push_back(T("Leave the app and start the game normally, without holding R."));
         if (!r.warnings.empty()) { l.push_back(""); l.push_back(fmt(T("Warnings (%d), saved in log.txt:"), (int)r.warnings.size())); for (auto& w : r.warnings) l.push_back("• " + w); }
         message(r.warnings.empty() ? T("Done") : T("Done, with warnings"), l);
@@ -223,13 +246,14 @@ std::vector<App::MenuItem> App::modItems() {
 
 std::vector<App::MenuItem> App::settingItems() {
     std::vector<MenuItem> v;
-    v.push_back({T("Read the mods folder again"), std::string("/switch/openkh-nx/mods/") + lib.paths.g->id, [this] { run(T("Reading"), [&](const Progress&) {}); }});
-    v.push_back({T("Build from scratch"), T("Copies the original package again (slower)"), [this] { if (baseError.empty()) build(true); else noGame(); }});
+    v.push_back({T("Read the mods folder again"), here("/switch/openkh-nx/mods/") + lib.paths.g->id, [this] { run(T("Reading"), [&](const Progress&) {}); }});
+    if (!nx2) v.push_back({T("Build from scratch"), T("Copies the original package again (slower)"), [this] { if (baseError.empty()) build(true); else noGame(); }});
     v.push_back({T("Remove all mods"), lib.hasPrevious() ? T("Goes back to the mod you had installed by hand") : T("Leaves the game as the original"), [this] {
         ask(T("Remove all mods?"), T("This deletes what this app built. Your mods stay on the SD card and you can build them again."), [this] {
             run(T("Restoring"), [&](const Progress&) { lib.restore(); message(T("Done"), {T("This app's mods have been removed.")}); });
         }, true);
     }});
+    if (!nx2) {
     v.push_back({T("Extract game files"), T("Only for making mods. Not needed to use them"), [this] { openFiles(); }});
     v.push_back({lib.keepOriginals() ? T("Keep the originals: Yes") : T("Keep the originals: No"),
                  lib.keepOriginals() ? fmt(T("They take %d MB. Lets you apply mods without R"), (int)((lib.keptSize() + (1 << 20) - 1) >> 20)) : T("Turn on to apply mods and switch profiles without R"), [this] {
@@ -253,6 +277,12 @@ std::vector<App::MenuItem> App::settingItems() {
     }});
     else v.push_back({T("Check that the game can be read"), baseError.empty() ? T("Read from: ") + baseText : std::string(T("It can't be read right now")), [this] {
         if (!baseError.empty()) noGame(); else message(T("The game reads fine"), {T("Read from: ") + baseText});
+    }});
+    }
+    if (kept) v.push_back({T("Delete the saved originals"), fmt(T("They take %d MB. The mods already applied keep working"), kept), [this] {
+        ask(T("Delete the saved originals?"), T("To apply mods again you'll have to open the game once first."), [this] {
+            run(T("Deleting"), [&](const Progress&) { lib.dropOriginals(); });
+        }, true);
     }});
     int next = 0;
     const auto& all = languages();
@@ -308,7 +338,7 @@ bool App::frame(uint32_t b) {
         if ((b & BtnY) && !optionalAssets().empty()) { screen = Screen::Options; optSel = 0; }
         if (b & BtnMinus) { screen = Screen::Menu; menuSel = 0; }
         if (b & BtnPlus) {
-            if (!baseError.empty()) noGame();
+            if (!nx2 && !baseError.empty()) noGame();       // on Switch 2 building says it if there is something missing
             else if (state == InstallState::Foreign)
                 ask(T("There's already a mod installed by hand"), fmt(T("You have your own %s in atmosphere. I'll keep it in the app's previous folder and put your mods on top, without losing the one you use."), lib.paths.g->first()), [this] { build(false); });
             else build(false);
@@ -514,7 +544,7 @@ void App::drawList() {
     if (!n) {
         canvas.title(40, 160, 36, Gold, T("You don't have any mods yet"));
         int y = 222;
-        for (auto& l : canvas.wrap(T("Go to the Download tab (ZR) to get mods from GitHub, or copy a .zip to /switch/openkh-nx/install and install it from that same tab."), 22, ListW - 60)) { canvas.text(40, y, 22, Muted, l); y += 32; }
+        for (auto& l : canvas.wrap(here(T("Go to the Download tab (ZR) to get mods from GitHub, or copy a .zip to /switch/openkh-nx/install/ and install it from that same tab.")), 22, ListW - 60)) { canvas.text(40, y, 22, Muted, l); y += 32; }
         return;
     }
     const bool here = screen == Screen::List;       // nothing moves under a box
@@ -548,6 +578,7 @@ void App::drawDetails() {
     int y = ListTop + 16;
     const int end = ListBottom - 24, view = end - y;
     canvas.clip({X - 16, ListTop + 8, W + 12, ListBottom - ListTop - 24});
+    if (lib.mods.empty() && nx2) { canvas.noClip(); return; }
     if (lib.mods.empty()) {
         canvas.text(X, y, 22, Muted, T("Game files"));
         for (auto& l : canvas.wrap(baseError.empty() ? T("Read from: ") + baseText : baseError + T(". Press + to see how to fix it."), 22, W - 20)) { y += 32; canvas.text(X, y, 22, baseError.empty() ? Text : Bad, l); }
@@ -727,6 +758,13 @@ void App::openCatalog() {
     catSel = std::min(catSel, (int)catalog.size() + 2);
 }
 
+// Switch 2: asks for the originals as soon as there is a new mod, so that the next time the game is opened it copies them
+void App::askEarly(std::vector<std::string>& l) {
+    if (!nx2) return;
+    try { if (lib.askOriginals()) l.push_back(T("Before applying it, open the game once and wait for the title screen, so that it copies the originals the mod needs.")); }
+    catch (const std::exception& e) { l.push_back(e.what()); }
+}
+
 void App::installRepo(std::string repo) {       // a copy: installing reloads the list it may come from
     run(T("Downloading from GitHub"), [&](const Progress& cb) {
         Github g(lib, [this](const std::string& h) { return host.connect(h); });
@@ -743,6 +781,7 @@ void App::installRepo(std::string repo) {       // a copy: installing reloads th
         if (!g.summary.empty()) l.push_back(g.summary);
         for (auto& w : g.warnings) l.push_back(T("It was downloaded whole because the changes alone couldn't be downloaded: ") + w);
         for (auto& c : catalog) if (toLower(c.repo) == toLower(repo)) c.installed = true;
+        askEarly(l);
         message(had ? T("Mod updated") : T("Mod installed"), l);
     });
 }
@@ -750,8 +789,9 @@ void App::installRepo(std::string repo) {       // a copy: installing reloads th
 void App::installZips() {
     run(T("Installing mods"), [&](const Progress& cb) {
         auto r = lib.installZips(cb);
-        if (r.empty()) r.push_back(T("There is no .zip in /switch/openkh-nx/install"));
+        if (r.empty()) r.push_back(here(T("There is no .zip in /switch/openkh-nx/install/")));
         else r.push_back(T("New mods show up turned off at the end of the list."));
+        askEarly(r);
         message(T("Install mods"), r);
     });
 }
@@ -766,7 +806,7 @@ void App::drawCatalog() {
         std::string t, d; int right = 1196;
         if (i == 0) { t = T("Type user/repository"); d = T("To install any public mod from GitHub. Also takes user/repository@branch"); }
         else if (i == 1) { t = T("Add a catalogue"); d = catalog.empty() ? T("You don't have any yet. The mods in your list will show up here") : T("Another list of mods published on GitHub"); }
-        else if (i == 2) { t = T("Install mods from .zip"); d = T("Reads /switch/openkh-nx/install (.zip or each game's .pcpatch)"); }
+        else if (i == 2) { t = T("Install mods from .zip"); d = here(T("Reads /switch/openkh-nx/install/ (.zip or each game's .pcpatch)")); }
         else {
             auto& c = catalog[i - 3];
             t = c.title;
@@ -795,7 +835,7 @@ void App::header(int tab) {
     canvas.image(logo, 14, 7);
     canvas.title(100, 24, 38, Text, "OpenKH-NX");
     std::string s; Color bg = Good;
-    if (!baseError.empty()) { s = T("To apply, open with R"); bg = Gold; }
+    if (!baseError.empty() && !(nx2 && lib.mods.empty())) { s = nx2 ? T("Open the game once") : T("To apply, open with R"); bg = Gold; }
     else if (state == InstallState::Incomplete) { s = T("Incomplete build"); bg = Bad; }
     else if (!upToDate) { s = T("Changes not applied"); bg = Gold; }
     else if (state == InstallState::Foreign) { s = T("Mod installed by hand"); bg = Muted; }

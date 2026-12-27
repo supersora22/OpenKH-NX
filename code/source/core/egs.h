@@ -59,6 +59,8 @@ public:
     Bytes readRem(const Asset& a, size_t index);   // raw HD block
     // Partial copy: the full index and only some entries, one file per entry in `dir`
     void openKept(const std::string& hed, const std::string& dir);
+    // Only what goes after the first `base` bytes, which aren't on the card
+    void openRest(const std::string& hed, const std::string& rest, int64_t base);
     bool partial() const { return !kept_.empty(); }
     static std::string keptFile(const std::string& dir, const HedEntry& e) { return dir + "/" + hex(e.name) + ".bin"; }
     bool has(const HedEntry& e) const { return !partial() || fileSize(keptFile(kept_, e)) == e.dataLength; }
@@ -72,6 +74,7 @@ private:
     void load(const std::string& hed);
     void select(const Md5& name);
     std::string kept_;
+    int64_t base_ = 0;
     Md5 current_{};
     std::map<Md5, size_t> index_;
     File pkg_, *shared_ = nullptr;

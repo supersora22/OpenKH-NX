@@ -73,7 +73,7 @@ void Package::load(const std::string& hed) {
 }
 void Package::open(const std::string& hed, const std::string& pkg, size_t buffer, int64_t limit) {
     load(hed);
-    kept_.clear();
+    kept_.clear(); base_ = 0;
     pkg_.open(pkg, "rb", buffer);
     pkgSize = pkg_.size();
     if (limit && pkgSize < limit) throw Error(T("Incomplete package: ") + pkg);
@@ -82,6 +82,15 @@ void Package::open(const std::string& hed, const std::string& pkg, size_t buffer
     for (auto& e : entries)
         if (e.offset < 0 || e.dataLength < 0 || e.offset + e.dataLength > pkgSize)
             throw Error(T("The .hed and the .pkg don't match: ") + pkg);
+}
+void Package::openRest(const std::string& hed, const std::string& rest, int64_t base) {
+    load(hed);
+    kept_.clear();
+    base_ = base;
+    pkg_.open(rest, "rb");
+    pkgSize = pkg_.size();
+    pkgPath = rest;
+    for (auto& e : entries) if (e.offset >= base && (e.dataLength < 0 || e.offset - base + e.dataLength > pkgSize)) throw Error(T("The .hed and the .pkg don't match: ") + rest);
 }
 void Package::openKept(const std::string& hed, const std::string& dir) {
     load(hed);
@@ -121,7 +130,7 @@ Asset Package::read(const HedEntry& e, bool withData) {
     if (e.dataLength < 16) throw Error(T("Empty entry in ") + pkgPath);
     a.name = e.name;
     select(e.name);
-    const int64_t start = partial() ? 0 : e.offset;
+    const int64_t start = partial() ? 0 : e.offset - base_;
     file().seek(start);
     file().read(&a.header, 16);
     int32_t n = a.header.remastered < 0 ? 0 : a.header.remastered;

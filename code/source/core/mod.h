@@ -36,6 +36,7 @@ struct Mod {
 
 bool isModFolder(const std::string& path);
 Mod parseMod(const Bytes& yml, const std::string& id);
+std::string loosePlace(const std::string& path);    // where a mod's loose file goes on the card
 bool looseAllowed(const std::string& path);         // what a mod can install outside the pkg files
 Mod loadMod(const std::string& path, const std::string& id, const Game& g);
 std::vector<std::string> packageFolders();      // folders that identify a mod without mod.yml

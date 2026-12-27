@@ -1,5 +1,6 @@
 # Build output (the .nro goes in Releases)
 code/build/
+code/build-nx2/
 *.nro
 *.elf
 *.nacp
@@ -12,3 +13,8 @@ __pycache__/
 *.keys
 *.hed
 *.pkg
+main
+main.npdm
+for-modders/switch-2/*-switch1
+for-modders/switch-2/*-switch2
+for-modders/switch-2/cache-*.pkl

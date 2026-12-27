@@ -35,6 +35,7 @@ private:
     int sel = 0, top = 0, menuSel = 0, optSel = 0, scroll = 0;
     bool dirty = true, quit = false, upToDate = false;
     std::string baseText, baseError;
+    int kept = 0;                               // Switch 2: MB of originals on the card
     InstallState state = InstallState::None;
 
     std::string msgTitle; std::vector<std::string> msgLines; bool msgBad = false;
@@ -49,7 +50,7 @@ private:
 
     // GitHub
     std::vector<CatalogMod> catalog; int catSel = 0;
-    void openCatalog(); void installRepo(std::string repo); void installZips(); void drawCatalog();
+    void openCatalog(); void installRepo(std::string repo); void askEarly(std::vector<std::string>& l); void installZips(); void drawCatalog();
 
     // Updates: looked for when the app opens, and from the Mods tab
     std::map<std::string, std::string> heads;   // latest commit of each repository, from the last time they were checked
@@ -91,6 +92,8 @@ private:
     void useGame(const Game& g);
     void gameBar();
     void noGame();                              // explains why the game can't be read and how to fix it
+    void waitGame();                            // Switch 2: the game has to be opened once so that the module copies the originals
+    std::string here(std::string text) const;   // with the real folder of the app
     void refresh();
     void draw();
     void drawMods(); void drawList(); void drawDetails(); void drawMenu(); void drawConfirm(); void drawMessage(); void drawOptions();

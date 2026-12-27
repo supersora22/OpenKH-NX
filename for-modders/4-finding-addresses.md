@@ -51,3 +51,7 @@ Keep a table, including what you haven't found:
 | Loading of resource X | `...` | Not found | Feature turned off |
 
 If an address is missing, **turn off that feature of the mod**. Never leave the PC one.
+
+## Switch 2
+
+Once you have the Switch 1 address, you don't have to look for the Switch 2 one: [`addresses.html`](addresses.html) gives it. See [7. Switch 2](7-switch-2.md).
