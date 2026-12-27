@@ -61,7 +61,7 @@ int main(int c, char** v) try {
     if (getenv("OKNX_TOPIC")) g.topic = getenv("OKNX_TOPIC");
     if (cmd == "catalog") { for (auto& m : g.catalog(prog)) printf("%s | %s | %s | inst=%d lua=%d\n", m.repo.c_str(), m.title.c_str(), m.author.c_str(), m.installed, m.scripts); }
     else if (cmd == "get") { std::string r = parseRepo(v[4]); if (r.empty()) throw Error("invalid repository"); g.install(r, prog); for (auto& m : l.mods) if (m.repo == r) printf("%s @ %s: %s, %zu files\n", m.repo.c_str(), m.commit.c_str(), m.title.c_str(), m.assets.size()); }
-    else if (cmd == "updates") for (auto& u : g.updates(prog)) puts(u.c_str());
+    else if (cmd == "updates") { auto s = l.sources(); auto h = g.heads(s, prog); for (auto& m : s) printf("%s %s %s\n", m.game->id, m.repo.c_str(), !h.count(toLower(m.repo)) ? "?" : h[toLower(m.repo)] == m.commit ? "ok" : "new"); }
     for (auto& w : g.warnings) printf("  ! %s\n", w.c_str());
 #endif
     if (cmd == "clash") for (auto& q : l.conflicts()) { printf("%s wins, %s loses\n", q.winner.c_str(), q.loser.c_str()); for (auto& f : q.files) printf("   %s\n", f.c_str()); }

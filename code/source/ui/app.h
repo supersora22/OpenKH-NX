@@ -14,6 +14,7 @@ struct Host {
     virtual bool cancelRequested() = 0;     // checked during long operations
     virtual void busy(bool on) = 0;         // keeps the console from sleeping
     virtual double seconds() = 0;
+    virtual bool online() = 0;              // there is an Internet connection
     virtual std::string openGame(Paths& p) = 0;    // gets ready to read p.g and fills in p.game and p.contents. Returns the reason if it can't
     virtual std::string keyboard(const std::string& title, const std::string& guide) = 0;   // empty = cancelled
     virtual std::unique_ptr<Stream> connect(const std::string& host) = 0;
@@ -26,10 +27,11 @@ public:
     Canvas canvas{1280, 720};
     void start();                           // after loading the fonts
 private:
-    enum class Screen { List, Menu, Confirm, Message, Options, Files, Catalog, Profiles };
+    enum class Screen { List, Menu, Confirm, Message, Options, Files, Catalog, Profiles, Settings };
     Host& host;
     Library lib;
-    Screen screen = Screen::List;
+    Screen screen = Screen::List, home = Screen::List;      // what is shown, and the tab it belongs to
+    void show(Screen tab) { home = screen = tab; dirty = true; }
     int sel = 0, top = 0, menuSel = 0, optSel = 0, scroll = 0;
     bool dirty = true, quit = false, upToDate = false;
     std::string baseText, baseError;
@@ -47,10 +49,19 @@ private:
 
     // GitHub
     std::vector<CatalogMod> catalog; int catSel = 0;
-    void openCatalog(); void installRepo(const std::string& repo); void checkUpdates(); void drawCatalog();
+    void openCatalog(); void installRepo(std::string repo); void installZips(); void drawCatalog();
+
+    // Updates: looked for when the app opens, and from the Mods tab
+    std::map<std::string, std::string> heads;   // latest commit of each repository, from the last time they were checked
+    std::set<const Game*> outdated;             // games with mods to update
+    bool startCheck = true, shown = false;
+    bool newer(const Mod& m) const { auto it = heads.find(toLower(m.repo)); return it != heads.end() && it->second != m.commit; }
+    void checkMods(const Progress& cb, std::vector<std::string>& warnings); void lookForUpdates(); void openingCheck(); void askUpdate(const std::string& version);
 
     std::vector<Library::Profile> profs; int profSel = 0;
     void openProfiles(const std::string& select); void profileInput(uint32_t b); void drawProfiles(); void header(int tab);
+    int setSel = 0;
+    void drawSettings();
 
     // Theme
     Image logo;
@@ -74,6 +85,7 @@ private:
     int detailsH = 0;
     int slide(int extra, int speed);
     void line(int x, int y, int size, Color c, const std::string& s, int maxW, bool selected);
+    int bigTitle(int x, int y, const std::string& s, int maxW);        // returns the height
 
     void updateApp();
     void useGame(const Game& g);
@@ -81,7 +93,8 @@ private:
     void noGame();                              // explains why the game can't be read and how to fix it
     void refresh();
     void draw();
-    void drawList(); void drawDetails(); void drawMenu(); void drawConfirm(); void drawMessage(); void drawOptions();
+    void drawMods(); void drawList(); void drawDetails(); void drawMenu(); void drawConfirm(); void drawMessage(); void drawOptions();
+    bool covered = false;                       // drawing the tab that is behind a box
     void hints(const std::vector<std::pair<std::string, std::string>>& h);
     int chip(int x, int y, const std::string& s, Color fg, Color bg);
     void ask(const std::string& t, const std::string& s, std::function<void()> yes, bool danger = false);
@@ -90,7 +103,6 @@ private:
     void build(bool scratch);
     void move(int d);
     struct MenuItem { std::string title, text; std::function<void()> go; };
-    bool settings = false;                      // the menu shows the settings
-    std::vector<MenuItem> menuItems();
+    std::vector<MenuItem> modItems(), settingItems();       // the selected mod's menu, and the Settings tab
     std::vector<const AssetFile*> optionalAssets();
 };

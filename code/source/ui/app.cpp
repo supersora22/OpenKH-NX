@@ -21,33 +21,74 @@ void App::start() {
     if (!last.empty()) if (auto* g = findGame(last[0])) lib.paths.g = g;
     host.openGame(lib.paths);
     try { lib.prepareFolders(); refresh(); }
-    catch (const std::exception& e) { message(T("The SD card can't be used"), {e.what()}, true); return; }
+    catch (const std::exception& e) { message(T("The SD card can't be used"), {e.what()}, true); startCheck = false; return; }
     if (state == InstallState::Incomplete)
-        message(T("The last build didn't finish"), {T("Press + to build again, or use Menu > Remove all mods."), T("Don't start the game until you do.")}, true);
+        message(T("The last build didn't finish"), {T("Press + to build again, or use Settings > Remove all mods."), T("Don't start the game until you do.")}, true);
     else if (!baseError.empty() && lib.access() == Library::Access::Missing) noGame();      // if the permission is already there, a warning when applying is enough
 }
 
-void App::updateApp() {
-    auto next = std::make_shared<AppRelease>();
-    run(T("Looking for a new version"), [&](const Progress& cb) {
-        *next = fetchApp([this](const std::string& h) { return host.connect(h); }, cb);
-        if (!newerVersion(next->version, APP_VERSION)) message(T("The app is up to date"), {fmt(T("You have %s, the latest release."), APP_VERSION)});
-    });
-    if (next->version.empty() || !newerVersion(next->version, APP_VERSION)) { back = Screen::Menu; return; }
-    ask(fmt(T("Update to %s?"), next->version.c_str()), fmt(T("You have %s now. Your mods, profiles and settings aren't touched."), APP_VERSION), [this, next] {
-        run(T("Updating the app"), [&](const Progress&) {
-            replaceChecked(lib.paths.self, next->nro);
-            message(T("App updated"), {fmt(T("Close the app and open it again to use %s."), next->version.c_str())});
+void App::askUpdate(const std::string& version) {
+    ask(fmt(T("Update to %s?"), version.c_str()), fmt(T("There is a new version of OpenKH-NX. You have %s now. Your mods, profiles and settings aren't touched."), APP_VERSION), [this] {
+        run(T("Updating the app"), [&](const Progress& cb) {
+            AppRelease next = fetchApp([this](const std::string& h) { return host.connect(h); }, cb);
+            if (!newerVersion(next.version, APP_VERSION)) { message(T("The app is up to date"), {fmt(T("You have %s, the latest release."), APP_VERSION)}); return; }
+            replaceChecked(lib.paths.self, next.nro);
+            message(T("App updated"), {fmt(T("Close the app and open it again to use %s."), next.version.c_str())});
         });
-        back = Screen::Menu;
     });
-    back = Screen::Menu;
+}
+
+void App::updateApp() {
+    std::string version;
+    run(T("Looking for a new version"), [&](const Progress& cb) {
+        auto net = [this](const std::string& h) { return host.connect(h); };
+        cb("", 0);
+        version = latestVersion(net);
+        if (version.empty()) version = fetchApp(net, cb).version;
+        if (!newerVersion(version, APP_VERSION)) message(T("The app is up to date"), {fmt(T("You have %s, the latest release."), APP_VERSION)});
+    });
+    if (screen != Screen::Message) askUpdate(version);
+}
+
+void App::checkMods(const Progress& cb, std::vector<std::string>& warnings) {
+    Github g(lib, [this](const std::string& h) { return host.connect(h); });
+    for (auto& h : g.heads(lib.sources(), cb)) heads[h.first] = h.second;
+    warnings = g.warnings;
+}
+
+// Once, when the app opens. It never gets in the way: without a connection, or if something fails, nothing is said
+void App::openingCheck() {
+    startCheck = false;
+    if (!host.online()) return;
+    std::string version;
+    run(T("Looking for updates"), [&](const Progress& cb) {
+        std::vector<std::string> w;
+        try {
+            cb("OpenKH-NX", 0);
+            version = latestVersion([this](const std::string& h) { return host.connect(h); });
+            checkMods(cb, w);
+        } catch (const std::exception&) {}
+    });
+    if (screen != Screen::Message && newerVersion(version, APP_VERSION)) askUpdate(version);
+}
+
+void App::lookForUpdates() {
+    run(T("Looking for updates"), [&](const Progress& cb) {
+        std::vector<std::string> w, l;
+        checkMods(cb, w);
+        for (auto& m : lib.mods) if (newer(m)) l.push_back("• " + m.title);
+        for (auto& m : lib.sources()) if (m.game != lib.paths.g && heads.count(toLower(m.repo)) && heads[toLower(m.repo)] != m.commit) l.push_back("• " + m.repo + " (" + m.game->title + ")");
+        if (!l.empty()) { l.insert(l.begin(), T("These have a new version:")); l.push_back(""); l.push_back(T("Select the mod in the list, press − and choose Update.")); }
+        else if (w.empty()) l.push_back(T("All the GitHub mods are up to date."));
+        const bool failed = l.empty();
+        for (auto& x : w) l.push_back("• " + x);
+        message(T("Updates"), l, failed);
+    });
 }
 
 // Each game has its own mods, profiles and packages; changing game doesn't touch what is applied in the others
 static const std::vector<const Game*>& shownGames();
 void App::useGame(const Game& g) {
-    const Screen tab = screen;
     run(T("Opening ") + std::string(g.title), [&](const Progress& cb) {
         cb("", 0);
         game.reset(); nodes.clear(); catalog.clear(); profs.clear(); preview = Image();
@@ -57,9 +98,10 @@ void App::useGame(const Game& g) {
         lib.prepareFolders();
         writeFile(lib.paths.gameFile(), g.id, strlen(g.id));
     });
-    if (screen != Screen::List) return;         // a warning came up
-    if (tab == Screen::Catalog) openCatalog();
-    else if (tab == Screen::Profiles) openProfiles(lib.profile);
+    if (home == Screen::Profiles) profs = lib.profiles();
+    if (screen == Screen::Message) return;      // a warning came up
+    if (home == Screen::Catalog) openCatalog();
+    else if (home == Screen::Profiles) openProfiles(lib.profile);
     else if (!baseError.empty() && lib.access() == Library::Access::Missing) noGame();
 }
 
@@ -75,7 +117,7 @@ void App::noGame() {
         return;
     }
     message(T("The game has to be read"), {fmt(T("To apply mods I need to read %s."), lib.paths.g->title), "", T("1. Close the app and KINGDOM HEARTS."), T("2. Hold R on the game's icon until the homebrew menu appears."),
-        T("3. Open OpenKH-NX and press +."), "", T("If you change mods often, turn on Menu > Settings > Keep the originals and you won't need R every time.")}, true);
+        T("3. Open OpenKH-NX and press +."), "", T("If you change mods often, turn on Settings > Keep the originals and you won't need R every time.")}, true);
 }
 
 void App::refresh() {
@@ -85,20 +127,22 @@ void App::refresh() {
     baseError.clear(); baseText.clear();
     try { baseText = lib.describeBase(); } catch (const std::exception& e) { baseError = e.what(); }
     sel = std::clamp(sel, 0, std::max(0, (int)lib.mods.size() - 1));
+    outdated.clear();
+    if (!heads.empty()) for (auto& m : lib.sources()) { auto h = heads.find(toLower(m.repo)); if (h != heads.end() && h->second != m.commit) outdated.insert(m.game); }
     previewFor.clear(); preview = Image();
     selTime = host.seconds();
     dirty = true;
 }
 
 void App::message(const std::string& t, const std::vector<std::string>& l, bool bad) {
-    msgTitle = t; msgLines.clear(); msgBad = bad; scroll = 0; back = Screen::List;
+    msgTitle = t; msgLines.clear(); msgBad = bad; scroll = 0; back = home;
     for (auto& s : l) {
         if (s.empty()) msgLines.push_back("");
         for (auto& w : canvas.wrap(s, 24, 960)) msgLines.push_back(w);
     }
     screen = Screen::Message; dirty = true;
 }
-void App::ask(const std::string& t, const std::string& s, std::function<void()> y, bool danger) { back = Screen::List; askDanger = danger; askOnYes = !danger; askTitle = t; askText = s; askYes = std::move(y); screen = Screen::Confirm; dirty = true; }
+void App::ask(const std::string& t, const std::string& s, std::function<void()> y, bool danger) { back = home; askDanger = danger; askOnYes = !danger; askTitle = t; askText = s; askYes = std::move(y); screen = Screen::Confirm; dirty = true; }
 
 void App::run(const std::string& title, const std::function<void(const Progress&)>& job) {
     host.busy(true);
@@ -122,7 +166,7 @@ void App::run(const std::string& title, const std::function<void(const Progress&
         host.present(canvas);
         return !host.cancelRequested();
     };
-    screen = Screen::List;
+    screen = home;
     try { job(cb); }
     catch (const Cancelled&) { message(T("Cancelled"), {T("The operation wasn't completed.")}); }
     catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); }
@@ -160,90 +204,83 @@ std::vector<const AssetFile*> App::optionalAssets() {
     return r;
 }
 
-std::vector<App::MenuItem> App::menuItems() {
-    if (settings) {
-        int next = 0;
-        const auto& all = languages();
-        for (int i = 0; i < (int)all.size(); i++) if (language() == all[i].code) next = (i + 1) % all.size();
-        std::string others;
-        for (auto& l : all) if (language() != l.code) others += (others.empty() ? "" : ", ") + std::string(l.name);
-        std::vector<MenuItem> v;
-        v.push_back({"Idioma / Language: " + std::string(all[(next + all.size() - 1) % all.size()].name), "A: " + std::string(all[next].name), [this, next] {
-            std::string c = languages()[next].code;
-            setLanguage(c);
-            try { writeFile(lib.paths.languageFile(), c.data(), c.size()); } catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); return; }
-            refresh();
-            screen = Screen::Menu;
-        }});
-        v.push_back({T("Update the app"), fmt(T("You have %s. Looks for a new one on GitHub"), APP_VERSION), [this] { updateApp(); }});
-        v.push_back({lib.keepOriginals() ? T("Keep the originals: Yes") : T("Keep the originals: No"),
-                     lib.keepOriginals() ? fmt(T("They take %d MB. Lets you apply mods without R"), (int)((lib.keptSize() + (1 << 20) - 1) >> 20)) : T("Turn on to apply mods and switch profiles without R"), [this] {
-            run(T("Saving the originals"), [&](const Progress& cb) {
-                bool on = !lib.keepOriginals();
-                lib.setKeepOriginals(on, cb);
-                if (!on) message(T("Originals deleted"), {T("To apply mods you'll have to open the app holding R on the KINGDOM HEARTS icon.")});
-                else if (lib.paths.game.empty()) message(T("Option turned on"), {T("They'll be saved the next time you open the app holding R on the KINGDOM HEARTS icon and press +.")});
-                else message(T("Originals saved"), {fmt(T("They take %d MB: only what the mods you have now use."), (int)((lib.keptSize() + (1 << 20) - 1) >> 20)), T("You can now apply them and switch profiles without R."), T("A new mod will need R once.")});
-            });
-            back = Screen::Menu;
-        }});
-        v.push_back({T("Copy the packages to the SD card"), fmt(T("Optional: takes %s; lets you open the app without R"), sizeText((int64_t)lib.paths.g->megas << 20).c_str()), [this] {
-            ask(T("Copy the packages to the SD?"), fmt(T("It needs about %s free and takes several minutes."), sizeText((int64_t)lib.paths.g->megas << 20).c_str()), [this] {
-                run(T("Copying the game"), [&](const Progress& cb) { lib.extractBase(cb); message(T("Done"), {T("You can now open the app from the album too.")}); });
-                back = Screen::Menu;
-            });
-            back = Screen::Menu;
-        }});
-        if (lib.canRevoke()) v.push_back({T("Remove the read permission"), T("Puts /atmosphere/hbl.nsp back as it was"), [this] {
-            ask(T("Remove the permission?"), T("The homebrew loader goes back to how it was. The app won't be able to read the game until you grant it again."), [this] {
-                run(T("Removing the permission"), [&](const Progress&) { lib.revokeAccess(); message(T("Done"), {T("The homebrew loader is the original one again.")}); });
-                back = Screen::Menu;
-            }, true);
-            back = Screen::Menu;
-        }});
-        else v.push_back({T("Check that the game can be read"), baseError.empty() ? T("Read from: ") + baseText : std::string(T("It can't be read right now")), [this] {
-            if (!baseError.empty()) noGame(); else message(T("The game reads fine"), {T("Read from: ") + baseText});
-            back = Screen::Menu;
-        }});
-        return v;
-    }
-    return {{T("Install mods from .zip"), T("Reads /switch/openkh-nx/install (.zip or each game's .pcpatch)"), [this] {
-                run(T("Installing mods"), [&](const Progress& cb) {
-                    auto r = lib.installZips(cb);
-                    if (r.empty()) r.push_back(T("There is no .zip in /switch/openkh-nx/install"));
-                    else r.push_back(T("New mods show up turned off at the end of the list."));
-                    message(T("Install mods"), r);
-                });
-            }},
-            {T("Extract game files"), T("Only for making mods. Not needed to use them"), [this] { openFiles(); }},
-            {T("Remove all mods"), lib.hasPrevious() ? T("Goes back to the mod you had installed by hand") : T("Leaves the game as the original"), [this] {
-                ask(T("Remove all mods?"), T("This deletes what this app built. Your mods stay on the SD card and you can build them again."), [this] {
-                    run(T("Restoring"), [&](const Progress&) { lib.restore(); message(T("Done"), {T("This app's mods have been removed.")}); });
-                }, true);
-            }},
-            {T("Build from scratch"), T("Copies the original package again (slower)"), [this] { if (baseError.empty()) build(true); else noGame(); }},
-            {T("Delete the selected mod"), lib.mods.empty() ? T("No mods") : lib.mods[sel].title, [this] {
-                if (lib.mods.empty()) return;
-                ask(T("Delete \"") + lib.mods[sel].title + "\"?", T("Its folder is deleted from the SD card. This can't be undone."), [this] {
-                    std::string id = lib.mods[sel].id;
-                    run(T("Deleting"), [&](const Progress&) { lib.removeMod(id); });
-                }, true);
-            }},
-            {T("Read the mods folder again"), std::string("/switch/openkh-nx/mods/") + lib.paths.g->id, [this] { run(T("Reading"), [&](const Progress&) {}); }},
-            {T("Settings"), T("Language, updates and reading the game"), [this] { settings = true; menuSel = 0; screen = Screen::Menu; }}};
+// What has to do with the selected mod
+std::vector<App::MenuItem> App::modItems() {
+    std::vector<MenuItem> v;
+    const bool any = !lib.mods.empty(), git = any && !lib.mods[sel].repo.empty();
+    if (any) v.push_back({T("Update the selected mod"), !git ? T("It wasn't installed from GitHub") : (newer(lib.mods[sel]) ? std::string(T("New version")) + ": " : std::string()) + lib.mods[sel].title, [this, git] {
+        if (git) installRepo(lib.mods[sel].repo); else screen = Screen::Menu;
+    }});
+    v.push_back({T("Look for updates"), T("For the mods you installed from GitHub"), [this] { lookForUpdates(); }});
+    if (any) v.push_back({T("Delete the selected mod"), lib.mods[sel].title, [this] {
+        ask(T("Delete \"") + lib.mods[sel].title + "\"?", T("Its folder is deleted from the SD card. This can't be undone."), [this] {
+            std::string id = lib.mods[sel].id;
+            run(T("Deleting"), [&](const Progress&) { lib.removeMod(id); });
+        }, true);
+    }});
+    return v;
+}
+
+std::vector<App::MenuItem> App::settingItems() {
+    std::vector<MenuItem> v;
+    v.push_back({T("Read the mods folder again"), std::string("/switch/openkh-nx/mods/") + lib.paths.g->id, [this] { run(T("Reading"), [&](const Progress&) {}); }});
+    v.push_back({T("Build from scratch"), T("Copies the original package again (slower)"), [this] { if (baseError.empty()) build(true); else noGame(); }});
+    v.push_back({T("Remove all mods"), lib.hasPrevious() ? T("Goes back to the mod you had installed by hand") : T("Leaves the game as the original"), [this] {
+        ask(T("Remove all mods?"), T("This deletes what this app built. Your mods stay on the SD card and you can build them again."), [this] {
+            run(T("Restoring"), [&](const Progress&) { lib.restore(); message(T("Done"), {T("This app's mods have been removed.")}); });
+        }, true);
+    }});
+    v.push_back({T("Extract game files"), T("Only for making mods. Not needed to use them"), [this] { openFiles(); }});
+    v.push_back({lib.keepOriginals() ? T("Keep the originals: Yes") : T("Keep the originals: No"),
+                 lib.keepOriginals() ? fmt(T("They take %d MB. Lets you apply mods without R"), (int)((lib.keptSize() + (1 << 20) - 1) >> 20)) : T("Turn on to apply mods and switch profiles without R"), [this] {
+        run(T("Saving the originals"), [&](const Progress& cb) {
+            bool on = !lib.keepOriginals();
+            lib.setKeepOriginals(on, cb);
+            if (!on) message(T("Originals deleted"), {T("To apply mods you'll have to open the app holding R on the KINGDOM HEARTS icon.")});
+            else if (lib.paths.game.empty()) message(T("Option turned on"), {T("They'll be saved the next time you open the app holding R on the KINGDOM HEARTS icon and press +.")});
+            else message(T("Originals saved"), {fmt(T("They take %d MB: only what the mods you have now use."), (int)((lib.keptSize() + (1 << 20) - 1) >> 20)), T("You can now apply them and switch profiles without R."), T("A new mod will need R once.")});
+        });
+    }});
+    v.push_back({T("Copy the packages to the SD card"), fmt(T("Optional: takes %s; lets you open the app without R"), sizeText((int64_t)lib.paths.g->megas << 20).c_str()), [this] {
+        ask(T("Copy the packages to the SD?"), fmt(T("It needs about %s free and takes several minutes."), sizeText((int64_t)lib.paths.g->megas << 20).c_str()), [this] {
+            run(T("Copying the game"), [&](const Progress& cb) { lib.extractBase(cb); message(T("Done"), {T("You can now open the app from the album too.")}); });
+        });
+    }});
+    if (lib.canRevoke()) v.push_back({T("Remove the read permission"), T("Puts /atmosphere/hbl.nsp back as it was"), [this] {
+        ask(T("Remove the permission?"), T("The homebrew loader goes back to how it was. The app won't be able to read the game until you grant it again."), [this] {
+            run(T("Removing the permission"), [&](const Progress&) { lib.revokeAccess(); message(T("Done"), {T("The homebrew loader is the original one again.")}); });
+        }, true);
+    }});
+    else v.push_back({T("Check that the game can be read"), baseError.empty() ? T("Read from: ") + baseText : std::string(T("It can't be read right now")), [this] {
+        if (!baseError.empty()) noGame(); else message(T("The game reads fine"), {T("Read from: ") + baseText});
+    }});
+    int next = 0;
+    const auto& all = languages();
+    for (int i = 0; i < (int)all.size(); i++) if (language() == all[i].code) next = (i + 1) % all.size();
+    std::string others;
+    for (auto& l : all) if (language() != l.code) others += (others.empty() ? "" : ", ") + std::string(l.name);
+    v.push_back({"Idioma / Language: " + std::string(all[(next + all.size() - 1) % all.size()].name), "A: " + std::string(all[next].name), [this, next] {
+        std::string c = languages()[next].code;
+        setLanguage(c);
+        try { writeFile(lib.paths.languageFile(), c.data(), c.size()); } catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); return; }
+        refresh();
+    }});
+    v.push_back({T("Update the app"), fmt(T("You have %s. Looks for a new one on GitHub"), APP_VERSION), [this] { updateApp(); }});
+    return v;
 }
 
 bool App::frame(uint32_t b) {
     int before = sel;
     if (b) dirty = true;
-    // Tabs: Mods, Profile, Download
-    if ((b & (BtnZL | BtnZR)) && (screen == Screen::List || screen == Screen::Profiles || screen == Screen::Catalog)) {
-        int t = screen == Screen::List ? 0 : screen == Screen::Profiles ? 1 : 2;
-        t = (t + (b & BtnZR ? 1 : 2)) % 3;
-        if (t == 0) screen = Screen::List; else if (t == 1) openProfiles(lib.profile); else openCatalog();
+    if (startCheck && !b && shown && screen == home) openingCheck();
+    // Tabs: Mods, Profile, Download, Settings
+    if ((b & (BtnZL | BtnZR)) && screen == home) {
+        int t = home == Screen::List ? 0 : home == Screen::Profiles ? 1 : home == Screen::Catalog ? 2 : 3;
+        t = (t + (b & BtnZR ? 1 : 3)) % 4;
+        if (t == 0) show(Screen::List); else if (t == 1) openProfiles(lib.profile); else if (t == 2) openCatalog(); else show(Screen::Settings);
         b = 0;
     }
-    if ((b & (BtnPadLeft | BtnPadRight)) && (screen == Screen::List || screen == Screen::Profiles || screen == Screen::Catalog)) {
+    if ((b & (BtnPadLeft | BtnPadRight)) && screen == home) {
         const auto& v = shownGames();
         size_t at = std::find(v.begin(), v.end(), lib.paths.g) - v.begin();
         useGame(*v[(at + (b & BtnPadRight ? 1 : v.size() - 1)) % v.size()]);
@@ -269,7 +306,7 @@ bool App::frame(uint32_t b) {
         if (b & BtnR) move(1);
         if (b & BtnX) { showClashes(); break; }
         if ((b & BtnY) && !optionalAssets().empty()) { screen = Screen::Options; optSel = 0; }
-        if (b & BtnMinus) { screen = Screen::Menu; menuSel = 0; settings = false; }
+        if (b & BtnMinus) { screen = Screen::Menu; menuSel = 0; }
         if (b & BtnPlus) {
             if (!baseError.empty()) noGame();
             else if (state == InstallState::Foreign)
@@ -279,15 +316,22 @@ bool App::frame(uint32_t b) {
         if (b & BtnB) quit = true;
         break;
     case Screen::Menu: {
-        step(menuSel, menuItems().size());
-        if (b & BtnA) { auto go = menuItems()[menuSel].go; screen = Screen::List; go(); }
-        else if ((b & BtnB) && settings) { settings = false; menuSel = (int)menuItems().size() - 1; }
-        else if (b & (BtnB | BtnMinus)) screen = Screen::List;
+        auto it = modItems();
+        step(menuSel, it.size());
+        if (b & BtnA) { screen = home; it[menuSel].go(); }
+        else if (b & (BtnB | BtnMinus)) screen = home;
+        break;
+    }
+    case Screen::Settings: {
+        auto it = settingItems();
+        step(setSel, it.size());
+        if (b & BtnA) it[setSel].go();
+        else if (b & BtnB) show(Screen::List);
         break;
     }
     case Screen::Confirm:
         if (b & (BtnLeft | BtnRight | BtnUp | BtnDown)) askOnYes = !askOnYes;
-        if ((b & BtnA) && askOnYes) { screen = Screen::List; auto f = askYes; f(); }
+        if ((b & BtnA) && askOnYes) { screen = home; auto f = askYes; f(); }
         else if (b & (BtnA | BtnB)) screen = back;
         break;
     case Screen::Message:
@@ -303,7 +347,7 @@ bool App::frame(uint32_t b) {
         else if (b & (BtnX | BtnA)) extractSelected();
         else if (b & BtnY) withHd = !withHd;
         else if (b & BtnB) {
-            if (dir.empty()) { screen = Screen::List; game.reset(); nodes.clear(); break; }
+            if (dir.empty()) { screen = home; game.reset(); nodes.clear(); break; }
             std::string d = dir.substr(0, dir.size() - 1);
             size_t p = d.rfind('/');
             enterDir(p == std::string::npos ? "" : d.substr(0, p + 1), p == std::string::npos ? d : d.substr(p + 1));
@@ -320,10 +364,9 @@ bool App::frame(uint32_t b) {
                 std::string t = host.keyboard(T("GitHub repository"), T("user/repository or user/repository@branch"));
                 if (trim(t).empty()) break;
                 std::string p = parseRepo(t);
-                if (p.empty()) { message(T("Not a GitHub repository"), {T("Write it as user/repository, or user/repository@branch for a specific branch.")}, true); back = Screen::Catalog; }
+                if (p.empty()) { message(T("Not a GitHub repository"), {T("Write it as user/repository, or user/repository@branch for a specific branch.")}, true); }
                 else installRepo(p);
-            } else if (catSel == 1) checkUpdates();
-            else if (catSel == 2) {
+            } else if (catSel == 1) {
                 std::string t = host.keyboard(T("Mod catalogue"), T("user/repository with downloadable-mods.json"));
                 if (trim(t).empty()) break;
                 bool ok = false;
@@ -333,10 +376,11 @@ bool App::frame(uint32_t b) {
                     g.addCatalog(t);
                     ok = true;
                 });
-                if (ok) { catalog.clear(); openCatalog(); } else back = Screen::Catalog;
-            } else installRepo(catalog[catSel - 3].repo);
+                if (ok) { catalog.clear(); openCatalog(); }
+            } else if (catSel == 2) installZips();
+            else installRepo(catalog[catSel - 3].repo);
         } else if (b & BtnY) { catalog.clear(); openCatalog(); }
-        else if (b & BtnB) screen = Screen::List;
+        else if (b & BtnB) show(Screen::List);
         break;
     case Screen::Options: {
         auto o = optionalAssets();
@@ -347,7 +391,7 @@ bool App::frame(uint32_t b) {
             lib.save();
             changed();
         }
-        if (b & (BtnB | BtnY)) screen = Screen::List;
+        if (b & (BtnB | BtnY)) screen = home;
         break;
     }
     }
@@ -365,7 +409,7 @@ bool App::frame(uint32_t b) {
         dirty = true;
     }
     if (wake > 0 && host.seconds() >= wake) dirty = true;
-    if (dirty) { wake = 0; draw(); host.present(canvas); dirty = false; }
+    if (dirty) { wake = 0; draw(); host.present(canvas); dirty = false; shown = true; }
     return !quit;
 }
 
@@ -378,6 +422,7 @@ int App::chip(int x, int y, const std::string& s, Color fg, Color bg) {
     return w;
 }
 void App::hints(const std::vector<std::pair<std::string, std::string>>& h) {
+    if (covered) return;
     canvas.rect({0, 660, 1280, 60}, {14, 14, 15, 235});
     lightLine(0, 660, 1280);
     int x = 40;
@@ -400,8 +445,25 @@ int App::slide(int extra, int speed) {
     if (wake <= 0 || now + next < wake) wake = now + next;
     return (int)(std::clamp((t - wait) / go, 0.0, 1.0) * extra);
 }
+// Mod title in the title font: smaller if it is long, and in several lines if that isn't enough
+int App::bigTitle(int x, int y, const std::string& s, int maxW) {
+    int size = 32;
+    while (size > 25 && canvas.measureTitle(s, size) > maxW) size--;
+    std::vector<std::string> l{""};
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t e = std::min(s.find(' ', i), s.size());
+        std::string w = s.substr(i, e - i), t = l.back().empty() ? w : l.back() + " " + w;
+        if (canvas.measureTitle(t, size) > maxW && !l.back().empty()) l.push_back(w); else l.back() = t;
+        i = e + 1;
+    }
+    for (size_t k = 0; k < l.size(); k++) if (int ly = y + (int)k * (size + 6); ly > ListTop - 2 * size && ly < ListBottom) canvas.title(x, ly, size, Gold, l[k], maxW);
+    return (int)(l.size() - 1) * (size + 6) + size + 10;
+}
 // Single line of text: if it doesn't fit, it slides when selected and otherwise ends in an ellipsis
 void App::line(int x, int y, int size, Color c, const std::string& s, int maxW, bool selected) {
+    // Titles first get a little smaller
+    if (size > 22) { int full = size; while (size > 20 && canvas.measure(s, size) > maxW) size--; y += (full - size) * 2 / 3; }
     int w = selected ? canvas.measure(s, size) : 0;
     if (w <= maxW) { canvas.textFit(x, y, size, c, s, maxW); return; }
     int off = slide(w - maxW, 70);
@@ -412,26 +474,19 @@ void App::line(int x, int y, int size, Color c, const std::string& s, int maxW, 
 
 void App::draw() {
     canvas.noClip();
-    skin = screen == Screen::Profiles ? 1 : screen == Screen::Catalog ? 2 : screen == Screen::Files ? 3 : 0;
+    const bool box = screen == Screen::Menu || screen == Screen::Options || screen == Screen::Confirm || screen == Screen::Message;
+    const Screen under = !box ? screen : screen == Screen::Menu || screen == Screen::Options ? Screen::List : back;
+    skin = under == Screen::Profiles ? 1 : under == Screen::Catalog ? 2 : under == Screen::Files || under == Screen::Settings ? 3 : 0;
     backdrop();
-    if (screen == Screen::Files) { drawFiles(); return; }
-    if (screen == Screen::Catalog) { drawCatalog(); return; }
-    if (screen == Screen::Profiles) { drawProfiles(); return; }
-    header(0);
-    drawList();
-    drawDetails();
-    if (screen == Screen::List) {
-        std::vector<std::pair<std::string, std::string>> h;
-        if (!lib.mods.empty()) {
-            h.push_back({"A", lib.mods[sel].enabled ? T("Turn off") : T("Turn on")});
-            if (lib.mods[sel].enabled) h.push_back({"L / R", T("Priority")});
-            if (!optionalAssets().empty()) h.push_back({"Y", T("Options")});
-            for (auto& c : clashes) if (c.winner == lib.mods[sel].id || c.loser == lib.mods[sel].id) { h.push_back({"X", T("See conflicts")}); break; }
-        }
-        h.push_back({"+", T("Apply")}); h.push_back({"−", T("Menu")}); h.push_back({"B", T("Exit")});
-        hints(h);
-        return;
-    }
+    covered = box;
+    if (under == Screen::Files) drawFiles();
+    else if (under == Screen::Catalog) drawCatalog();
+    else if (under == Screen::Profiles) drawProfiles();
+    else if (under == Screen::Settings) drawSettings();
+    else drawMods();
+    covered = false;
+    if (!box) return;
+    skin = 0;
     canvas.rect({0, 0, 1280, 720}, {5, 7, 14, 190});
     if (screen == Screen::Menu) drawMenu();
     else if (screen == Screen::Confirm) drawConfirm();
@@ -439,12 +494,27 @@ void App::draw() {
     else drawOptions();
 }
 
+void App::drawMods() {
+    header(0);
+    drawList();
+    drawDetails();
+    std::vector<std::pair<std::string, std::string>> h;
+    if (!lib.mods.empty()) {
+        h.push_back({"A", lib.mods[sel].enabled ? T("Turn off") : T("Turn on")});
+        if (lib.mods[sel].enabled) h.push_back({"L / R", T("Priority")});
+        if (!optionalAssets().empty()) h.push_back({"Y", T("Options")});
+        for (auto& c : clashes) if (c.winner == lib.mods[sel].id || c.loser == lib.mods[sel].id) { h.push_back({"X", T("See conflicts")}); break; }
+    }
+    h.push_back({"+", T("Apply")}); h.push_back({"−", T("Menu")}); h.push_back({"B", T("Exit")});
+    hints(h);
+}
+
 void App::drawList() {
     int n = lib.mods.size();
     if (!n) {
         canvas.title(40, 160, 36, Gold, T("You don't have any mods yet"));
         int y = 222;
-        for (auto& l : canvas.wrap(T("Go to the Download tab (ZR) to get mods from GitHub, or copy a .zip to /switch/openkh-nx/install and press − to install it."), 22, ListW - 60)) { canvas.text(40, y, 22, Muted, l); y += 32; }
+        for (auto& l : canvas.wrap(T("Go to the Download tab (ZR) to get mods from GitHub, or copy a .zip to /switch/openkh-nx/install and install it from that same tab."), 22, ListW - 60)) { canvas.text(40, y, 22, Muted, l); y += 32; }
         return;
     }
     const bool here = screen == Screen::List;       // nothing moves under a box
@@ -463,6 +533,7 @@ void App::drawList() {
         if (m.enabled) { std::string k = fmt(T("#%d"), i + 1); int w = canvas.measure(k, 22); canvas.text(right - w, y + 22, 22, i == sel ? Navy : Gold, k); right -= w + 14;
             for (auto& c : clashes) if (c.loser == m.id) { int q = canvas.measure(T("Conflict"), 20); canvas.text(right - q, y + 24, 20, i == sel ? Navy : Bad, T("Conflict")); right -= q + 14; break; } }
         else if (!m.notes().empty()) { int w = canvas.measure(bad ? "Error" : T("Warning"), 20); canvas.text(right - w, y + 24, 20, i == sel ? Navy : bad ? Bad : Gold, bad ? "Error" : T("Warning")); right -= w + 14; }
+        if (newer(m)) { int w = canvas.measure(T("New version"), 20); canvas.text(right - w, y + 24, 20, i == sel ? Navy : Good, T("New version")); right -= w + 14; }
         line(136, y + 8, 25, m.enabled || i == sel ? Text : Muted, m.title, right - 136, here && i == sel);
         line(136, y + 40, 20, i == sel ? Soft : Muted, m.author.empty() ? m.id : m.author, right - 136, here && i == sel);
     }
@@ -493,10 +564,10 @@ void App::drawDetails() {
             y += size * 14 / 10;
         }
     };
-    canvas.title(X, y - 2, 32, Gold, m.title, W - 20);
-    y += 42;
+    y += bigTitle(X, y - 2, m.title, W - 20);
     if (!m.author.empty()) para(T("By ") + m.author, 20, Muted);
     y += 10;
+    if (newer(m)) { para(T("New version available. Press − to update it."), 20, Gold); y += 6; }
     for (auto& c : clashes) {
         if (c.loser == m.id) { para(lib.titleOf(c.winner) + fmt(T(" overrides %d file(s). Move this one above it if you want this one to win."), (int)c.files.size()), 20, Bad); y += 6; }
         if (c.winner == m.id) { para(fmt(T("Wins %d file(s) over "), (int)c.files.size()) + lib.titleOf(c.loser), 20, Good); y += 6; }
@@ -510,7 +581,7 @@ void App::drawDetails() {
 }
 
 void App::drawMenu() {
-    auto it = menuItems();
+    auto it = modItems();
     const int step = it.size() > 7 ? 74 : 78, h = 24 + (int)it.size() * step, y0 = 326 - h / 2;
     panel({240, y0, 800, h});
     for (int i = 0; i < (int)it.size(); i++) {
@@ -578,7 +649,7 @@ static std::string sizeText(int64_t n) {
 
 void App::openFiles() {
     run(T("Reading the game"), [&](const Progress& cb) { game = std::make_unique<GameFiles>(lib.paths, cb); });
-    if (screen == Screen::Message) { game.reset(); return; }
+    if (!game || screen == Screen::Message) { game.reset(); return; }
     enterDir("", "");
     screen = Screen::Files;
 }
@@ -600,7 +671,7 @@ void App::extractSelected() {
             for (auto& w : r.warnings) l.push_back("• " + w);
             message(r.warnings.empty() ? T("Extraction finished") : T("Extraction finished, with warnings"), l);
         });
-        if (screen == Screen::List) screen = Screen::Files;
+        if (screen != Screen::Message) screen = Screen::Files;
         back = Screen::Files;
     };
     if (n.count < 200) { go(); return; }
@@ -642,6 +713,7 @@ void App::drawFiles() {
 // ---------------------------------------------------------------- GitHub
 
 void App::openCatalog() {
+    show(Screen::Catalog);
     if (catalog.empty()) {
         std::vector<std::string> w;
         run(T("Reading the catalogues"), [&](const Progress& cb) {
@@ -650,15 +722,15 @@ void App::openCatalog() {
             w = g.warnings;
         });
         // Even if the catalogue fails, a repository can be typed by hand
-        if (screen == Screen::List && !w.empty()) message(T("Some catalogue couldn't be read"), w);
+        if (screen != Screen::Message && !w.empty()) message(T("Some catalogue couldn't be read"), w);
     }
     catSel = std::min(catSel, (int)catalog.size() + 2);
-    if (screen == Screen::Message) back = Screen::Catalog; else screen = Screen::Catalog;
 }
 
-void App::installRepo(const std::string& repo) {
+void App::installRepo(std::string repo) {       // a copy: installing reloads the list it may come from
     run(T("Downloading from GitHub"), [&](const Progress& cb) {
         Github g(lib, [this](const std::string& h) { return host.connect(h); });
+        const bool had = std::any_of(lib.mods.begin(), lib.mods.end(), [&](auto& m) { return toLower(m.repo) == toLower(repo); });
         const Game* of = g.install(repo, cb);
         std::vector<std::string> l;
         if (of != lib.paths.g) l.push_back(fmt(T("It's a mod for %s. Switch games with the D-pad (left or right) to turn it on."), of->title));
@@ -667,31 +739,21 @@ void App::installRepo(const std::string& repo) {
             l.push_back(m.enabled ? T("It was already on: press + in the list to apply the new version.") : T("Turn it on in the list with A and press + to apply it."));
             for (auto& n : m.notes()) l.push_back("• " + n);
         }
+        for (auto& m : lib.sources()) if (toLower(m.repo) == toLower(repo)) heads[toLower(repo)] = m.commit;
         if (!g.summary.empty()) l.push_back(g.summary);
         for (auto& w : g.warnings) l.push_back(T("It was downloaded whole because the changes alone couldn't be downloaded: ") + w);
-        for (auto& c : catalog) if (toLower(c.repo) == toLower(repo)) { c.installed = true; c.update = false; }
-        message(g.summary.empty() ? T("Mod installed") : T("Mod updated"), l);
+        for (auto& c : catalog) if (toLower(c.repo) == toLower(repo)) c.installed = true;
+        message(had ? T("Mod updated") : T("Mod installed"), l);
     });
-    back = Screen::Catalog;
-    if (screen == Screen::List) screen = Screen::Catalog;
 }
 
-void App::checkUpdates() {
-    run(T("Looking for updates"), [&](const Progress& cb) {
-        Github g(lib, [this](const std::string& h) { return host.connect(h); });
-        auto u = g.updates(cb);
-        std::vector<std::string> l;
-        for (auto& r : u) {
-            bool listed = false;
-            for (auto& c : catalog) if (toLower(c.repo) == toLower(r)) listed = c.update = c.installed = true;
-            if (!listed) { CatalogMod c; c.repo = c.title = r; for (auto& m : lib.mods) if (m.repo == r) { c.title = m.title; c.author = m.author; } c.installed = c.update = true; catalog.insert(catalog.begin(), c); }
-            l.push_back("• " + r);
-        }
-        l.insert(l.begin(), u.empty() ? T("All the GitHub mods are up to date.") : T("These have a new version. Choose them in the list and press A to update them:"));
-        for (auto& w : g.warnings) l.push_back("• " + w);
-        message(T("Updates"), l);
+void App::installZips() {
+    run(T("Installing mods"), [&](const Progress& cb) {
+        auto r = lib.installZips(cb);
+        if (r.empty()) r.push_back(T("There is no .zip in /switch/openkh-nx/install"));
+        else r.push_back(T("New mods show up turned off at the end of the list."));
+        message(T("Install mods"), r);
     });
-    back = Screen::Catalog;
 }
 
 void App::drawCatalog() {
@@ -703,26 +765,27 @@ void App::drawCatalog() {
         row(r, i == catSel);
         std::string t, d; int right = 1196;
         if (i == 0) { t = T("Type user/repository"); d = T("To install any public mod from GitHub. Also takes user/repository@branch"); }
-        else if (i == 1) { t = T("Look for updates"); d = T("For the mods you installed from GitHub"); }
-        else if (i == 2) { t = T("Add a catalogue"); d = catalog.empty() ? T("You don't have any yet. The mods in your list will show up here") : T("Another list of mods published on GitHub"); }
+        else if (i == 1) { t = T("Add a catalogue"); d = catalog.empty() ? T("You don't have any yet. The mods in your list will show up here") : T("Another list of mods published on GitHub"); }
+        else if (i == 2) { t = T("Install mods from .zip"); d = T("Reads /switch/openkh-nx/install (.zip or each game's .pcpatch)"); }
         else {
             auto& c = catalog[i - 3];
             t = c.title;
             d = c.repo + (c.description.empty() ? "" : " · " + c.description);
             for (auto& ch : d) if (ch == '\n') ch = ' ';
-            std::string s = c.update ? T("New version") : c.installed ? T("Installed") : c.scripts ? T("Has PC scripts") : "";
-            if (!s.empty()) { int w = canvas.measure(s, 20); canvas.text(right - w, r.y + 11, 20, i == catSel ? Text : c.installed && !c.update ? Good : Gold, s); right -= w + 16; }
+            const bool update = std::any_of(lib.mods.begin(), lib.mods.end(), [&](auto& m) { return toLower(m.repo) == toLower(c.repo) && newer(m); });
+            std::string s = update ? T("New version") : c.installed ? T("Installed") : c.scripts ? T("Has PC scripts") : "";
+            if (!s.empty()) { int w = canvas.measure(s, 20); canvas.text(right - w, r.y + 11, 20, i == catSel ? Text : c.installed && !update ? Good : Gold, s); right -= w + 16; }
         }
         if (i > 2 && i != catSel) giftIcon(r.x + 40, r.y + r.h / 2 + 1);
         const int L = i > 2 ? 100 : 78;
-        line(L, r.y + 8, 25, i < 3 && i != catSel ? Gold : Text, t, right - L, i == catSel);
-        line(L, r.y + 40, 20, i == catSel ? Soft : Muted, d, 1194 - L, i == catSel);
+        line(L, r.y + 8, 25, i < 3 && i != catSel ? Gold : Text, t, right - L, screen == Screen::Catalog && i == catSel);
+        line(L, r.y + 40, 20, i == catSel ? Soft : Muted, d, 1194 - L, screen == Screen::Catalog && i == catSel);
     }
     if (n > vis) {
         scrollbar(1242, ListTop, vis * h - 8, first, vis, n);
     }
     bool mod = catSel > 2;
-    hints({{"A", mod ? (catalog[catSel - 3].update ? T("Update") : catalog[catSel - 3].installed ? T("Download again") : T("Download")) : T("Choose")}, {"Y", T("Reload")}, {"B", T("Back")}});
+    hints({{"A", mod ? (catalog[catSel - 3].installed ? T("Update") : T("Download")) : T("Choose")}, {"Y", T("Reload")}, {"B", T("Back")}});
 }
 
 // ---------------------------------------------------------------- tabs and profiles
@@ -744,20 +807,26 @@ void App::header(int tab) {
     auto key = [&](const char* k) { canvas.frame({x, 33, 40, 28}, Muted, 8, 2); canvas.text(x + (40 - canvas.measure(k, 18)) / 2, 36, 18, Muted, k); x += 52; };
     key("ZL");
     const std::string profile = profileTitle(lib.profile);       // the built-in one, "Principal", is translated when shown
-    std::string names[3] = {"Mods", T("Profile: ") + profile, T("Download")};
-    int room = right - 24 - 52 - x - canvas.measure(names[0], 23) - canvas.measure(names[2], 23) - 5 * 28 - 70;
-    if (canvas.measure(names[1], 23) > room) names[1] = T("Profile");      // it doesn't fit next to the name
-    for (int i = 0; i < 3; i++) {
-        int w = i == 1 ? std::min(canvas.measure(names[1], 23), room) : canvas.measure(names[i], 23);
+    std::string names[4] = {"Mods", T("Profile: ") + profile, T("Download"), T("Settings")};
+    // What is left for the profile's tab. If not even its name fits, all the tabs get a little smaller
+    int size = 23, room = 0;
+    for (;; size--) {
+        room = right - 14 - x - 232 - canvas.measure(names[0], size) - canvas.measure(names[2], size) - canvas.measure(names[3], size);
+        if (size == 17 || canvas.measure(T("Profile"), size) <= room) break;
+    }
+    if (canvas.measure(names[1], size) > room) names[1] = T("Profile");      // the profile's name doesn't fit
+    for (int i = 0; i < 4; i++) {
+        int w = i == 1 ? std::min(canvas.measure(names[1], size), room) : canvas.measure(names[i], size);
+        const int y = 32 + (23 - size) / 2;
         if (i == tab) {
-            x += 16;
+            x += 14;
             Rect p{x, 24, w + 64, 44};
             button(p, i);
-            canvas.textFit(p.x + (p.w - w) / 2, 32, 23, Text, names[i], w + 2);
-            x += p.w + 12;
+            canvas.textFit(p.x + (p.w - w) / 2, y, size, Text, names[i], w + 2);
+            x += p.w + 10;
             continue;
         }
-        canvas.textFit(x + 14, 32, 23, Muted, names[i], w);
+        canvas.textFit(x + 14, y, size, Muted, names[i], w);
         x += w + 28;
     }
     x += 12;
@@ -785,6 +854,7 @@ void App::gameBar() {
         canvas.frame(r, on ? Gold : Line, 8, on ? 2 : 1);
         int tw = std::min(canvas.measure(v[i]->title, 22), w - 24);
         canvas.textFit(r.x + (w - tw) / 2, y + 7, 22, on ? Text : Muted, v[i]->title, tw + 2);
+        if (outdated.count(v[i])) canvas.rect({r.x + w - 28, r.y + 14, 12, 12}, Good, 6);        // it has mods to update
     }
 }
 
@@ -792,27 +862,22 @@ void App::openProfiles(const std::string& select) {
     profs = lib.profiles();
     profSel = std::clamp(profSel, 0, std::max(0, (int)profs.size() - 1));
     for (int i = 0; i < (int)profs.size(); i++) if (profs[i].name == select) profSel = i;
-    screen = Screen::Profiles;
-    dirty = true;
+    show(Screen::Profiles);
 }
 
 void App::profileInput(uint32_t b) {
-    if (b & BtnB) { screen = Screen::List; return; }
+    if (b & BtnB) { show(Screen::List); return; }
     if (profs.empty()) return;
     std::string cur = profs[profSel].name;
     bool active = profs[profSel].active;
     try {
         if (b & BtnA) {
-            if (active) { screen = Screen::List; return; }
+            if (active) { show(Screen::List); return; }
             lib.useProfile(cur);
             refresh();
             openProfiles(cur);
             if (!upToDate && baseError.empty()) {
-                ask(T("Profile ") + cur + T(" turned on"), lib.enabledCount() ? T("Do you want to apply its mods to the game now?") : T("This profile has no mods. Do you want to leave the game without mods now?"), [this] {
-                    build(false);
-                    back = Screen::Profiles;
-                });
-                back = Screen::Profiles;
+                ask(T("Profile ") + cur + T(" turned on"), lib.enabledCount() ? T("Do you want to apply its mods to the game now?") : T("This profile has no mods. Do you want to leave the game without mods now?"), [this] { build(false); });
             }
         } else if (b & (BtnX | BtnY)) {
             bool copy = b & BtnY;
@@ -824,11 +889,10 @@ void App::profileInput(uint32_t b) {
             if (trim(t).empty()) return;
             openProfiles(lib.renameProfile(cur, t));
         } else if (b & BtnMinus) {
-            if (active) { message(T("It can't be deleted"), {T("It's the active profile. Switch to another one first.")}); back = Screen::Profiles; return; }
+            if (active) { message(T("It can't be deleted"), {T("It's the active profile. Switch to another one first.")}); return; }
             ask(T("Delete the profile ") + cur + "?", T("The mods aren't deleted from the SD card."), [this, cur] { lib.deleteProfile(cur); openProfiles(lib.profile); }, true);
-            back = Screen::Profiles;
         }
-    } catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); back = Screen::Profiles; }
+    } catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); }
 }
 
 void App::drawProfiles() {
@@ -858,6 +922,25 @@ void App::drawProfiles() {
     if (!act) k.push_back({"−", T("Delete")});
     k.push_back({"B", T("Back")});
     hints(k);
+}
+
+// ---------------------------------------------------------------- settings
+
+void App::drawSettings() {
+    header(3);
+    auto it = settingItems();
+    const int vis = Rows, h = RowH, n = it.size();
+    setSel = std::min(setSel, n - 1);
+    int first = std::clamp(setSel - vis / 2, 0, std::max(0, n - vis));
+    for (int i = first; i < std::min(n, first + vis); i++) {
+        Rect r{30, ListTop + (i - first) * h, 1200, h - 8};
+        const bool on = i == setSel;
+        row(r, on);
+        line(78, r.y + 8, 25, Text, it[i].title, 1100, on && screen == Screen::Settings);
+        line(78, r.y + 40, 20, on ? Soft : Muted, it[i].text, 1100, on && screen == Screen::Settings);
+    }
+    if (n > vis) scrollbar(1242, ListTop, vis * h - 8, first, vis, n);
+    hints({{"A", T("Choose")}, {"B", T("Back")}});
 }
 
 // ---------------------------------------------------------------- conflicts

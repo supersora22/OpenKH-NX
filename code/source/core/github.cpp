@@ -153,15 +153,12 @@ std::vector<CatalogMod> Github::catalog(const Progress& cb) {
     std::vector<CatalogMod> r;
     std::string file = lib.paths.catalogs();
     auto lines = readLines(file);
-    // Built-in catalogue. It is only added once: if someone removes the line, that is respected.
-    static const char* const Default = "supersora22/nswitch-kh-mods";
-    static const char* const Head = "# Mod catalogues for Switch, one per line: user/repository with downloadable-mods.json. Delete a line to remove it.";
-    // 0.3.0 came with the PC catalogue, whose mods mostly don't work on Switch
-    if (lines.size() == 2 && startsWith(lines[0], "# Catálogos") && lines[1] == "OpenKH/mods-manager-feed") lines.clear();
-    // up to 0.9.2 the header was in Spanish
-    if (std::none_of(lines.begin(), lines.end(), [](auto& l) { return l == Head || startsWith(l, "# Catálogos de mods para Switch"); })) {
-        std::string d = std::string(Head) + "\n" + Default + "\n";
-        for (auto& l : lines) if (!startsWith(l, "# Tus catálogos") && !same(l, Default)) d += l + "\n";
+    // Lists that earlier versions added by themselves: mods are found by their topic now. The PC one is only removed as 0.3.0 left it
+    const bool pcOnly = lines.size() == 2 && startsWith(lines[0], "# Catálogos") && lines[1] == "OpenKH/mods-manager-feed";
+    auto retired = [&](const std::string& l) { return same(l, "supersora22/nswitch-kh-mods") || (pcOnly && l[0] != '#'); };
+    if (std::any_of(lines.begin(), lines.end(), retired)) {
+        std::string d = "# Mod catalogues for Switch, one per line: user/repository with downloadable-mods.json. Delete a line to remove it.\n";
+        for (auto& l : lines) if (l[0] != '#' && !retired(l)) d += l + "\n";
         writeFile(file, d.data(), d.size());
     }
     auto step = [&](const std::string& s, float v) { if (!cb(s, v)) throw Cancelled(); };
@@ -241,15 +238,18 @@ std::string Github::headCommit(const std::string& repo) {
     return sha;
 }
 
-std::vector<std::string> Github::updates(const Progress& cb) {
-    std::vector<std::string> r;
-    size_t i = 0, n = 0;
-    for (auto& m : lib.mods) n += !m.repo.empty();
-    for (auto& m : lib.mods) {
-        if (m.repo.empty()) continue;
-        if (!cb(m.title, (float)i++ / n)) throw Cancelled();
-        try { if (headCommit(m.repo) != m.commit) r.push_back(m.repo); }
-        catch (const std::exception& e) { warnings.push_back(m.title + ": " + e.what()); }
+std::map<std::string, std::string> Github::heads(const std::vector<ModSource>& mods, const Progress& cb) {
+    std::map<std::string, std::string> r;
+    int failed = 0;
+    for (size_t i = 0; i < mods.size(); i++) {
+        const std::string key = toLower(mods[i].repo);
+        if (r.count(key)) continue;
+        if (!cb(mods[i].repo, (float)i / mods.size())) throw Cancelled();
+        try { r[key] = headCommit(mods[i].repo); failed = 0; }
+        catch (const std::exception& e) {
+            warnings.push_back(mods[i].repo + ": " + e.what());
+            if (!dynamic_cast<const HttpError*>(&e) && ++failed == 2) break;      // no connection: don't wait for all of them
+        }
     }
     return r;
 }

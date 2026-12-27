@@ -3,7 +3,7 @@
 
 static const char* const Url = "https://github.com/supersora22/OpenKH-NX/releases/latest/download/openkh-nx.nro";
 
-// The version comes from the file itself, so the name of the tag on GitHub doesn't matter
+// The version that counts is the one in the file itself, whatever the tag on GitHub is called
 std::string nroVersion(const Bytes& b) {
     auto bad = [] { return Error(T("The downloaded file isn't a valid version of the app.")); };
     if (b.size() < 0x80 || memcmp(&b[0x10], "NRO0", 4)) throw bad();
@@ -28,6 +28,15 @@ bool newerVersion(const std::string& a, const std::string& b) {
         p = *e == '.' ? e + 1 : e; q = *f == '.' ? f + 1 : f;
     }
     return false;
+}
+
+std::string latestVersion(const Connector& net) {
+    const std::string to = httpLocation(net, Url), mark = "/releases/download/";
+    size_t a = to.find(mark), b = a == std::string::npos ? a : to.find('/', a + mark.size());
+    if (b == std::string::npos) return "";
+    std::string tag = to.substr(a + mark.size(), b - a - mark.size());
+    if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
+    return tag.empty() || !isdigit((unsigned char)tag[0]) || tag.find_first_not_of("0123456789.") != std::string::npos ? "" : tag;
 }
 
 AppRelease fetchApp(const Connector& net, const Progress& cb) {

@@ -5,6 +5,7 @@
 #include <stb/stb_image_write.h>
 struct H : Host { double t = 0; int n = 0; std::string out; bool snap = false;
   void present(Canvas& c) override { if (snap) { stbi_write_png(fmt("%s/run%d.png", out.c_str(), n++).c_str(), c.w, c.h, 4, c.px.data(), c.w * 4); snap = false; } }
+  bool online() override { return getenv("NET"); }
   bool cancelRequested() override { return false; } void busy(bool b) override { snap = b; } std::string keyboard(const std::string&, const std::string&) override { static std::string l = getenv("KBD") ? getenv("KBD") : ""; size_t p = l.find(';'); std::string r = l.substr(0, p); l = p == std::string::npos ? "" : l.substr(p + 1); return r; } std::unique_ptr<Stream> connect(const std::string& h) override { return hostConnect(h); }
   // <game> is the BBS one; KH1DIR is the folder with the KH1 packages
   std::string bbs, base; std::string openGame(Paths& p) override { bool k = p.g == findGame("kh1"); const char* d = getenv("KH1DIR"); p.contents = base + (k ? "/kh1" : ""); mkdirs(p.contents); p.game = k ? d ? d : "" : bbs; return ""; }

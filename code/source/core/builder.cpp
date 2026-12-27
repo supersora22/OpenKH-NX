@@ -70,6 +70,23 @@ void Library::save() {
     writeFile(paths.activeProfile(), n.data(), n.size());
 }
 
+std::vector<ModSource> Library::sources() const {
+    std::vector<ModSource> r;
+    for (auto& g : games()) {
+        const std::string root = paths.mods(g);
+        auto add = [&](const std::string& id) {
+            auto l = readLines(root + "/" + id + "/" + SourceFile);
+            if (!l.empty()) r.push_back({&g, id, l[0], l.size() > 1 ? l[1] : ""});
+            return !l.empty();
+        };
+        for (auto& a : listDir(root)) {
+            if (!a.isDir || endsWith(a.name, ".tmp") || add(a.name)) continue;
+            for (auto& b : listDir(root + "/" + a.name)) if (b.isDir && !endsWith(b.name, ".tmp")) add(a.name + "/" + b.name);
+        }
+    }
+    return r;
+}
+
 // ---------------------------------------------------------------- profiles
 
 static std::string cleanName(const std::string& s);
@@ -1056,7 +1073,7 @@ void Library::extractBase(const Progress& cb) {
     int64_t total = 0, before = 0;
     for (auto pk : paths.g->packages) {
         int64_t n = fileSize(paths.game + "/" + pk + ".pkg");
-        if (n > MaxPkg) throw Error(T("One of this game's packages is over 4 GB and doesn't fit on a FAT32 card. Use Menu > Settings > Keep the originals."));
+        if (n > MaxPkg) throw Error(T("One of this game's packages is over 4 GB and doesn't fit on a FAT32 card. Use Settings > Keep the originals."));
         total += std::max<int64_t>(0, n);
     }
     int64_t avail = freeSpace(paths.root);

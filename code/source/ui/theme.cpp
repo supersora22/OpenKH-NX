@@ -220,6 +220,7 @@ void App::goldTitle(int x, int y, int size, const std::string& text, int maxW) {
     auto ch = capitals(text);
     const int gap = 4;
     auto width = [&] { int w = 0; for (auto& c : ch) w += canvas.measureTitle(c, size) + gap; return w; };
+    while (size > 24 && width() > maxW) { size--; y++; }
     if (width() > maxW) { while (!ch.empty() && width() > maxW - 30) ch.pop_back(); ch.push_back("…"); }
     int cx = x;
     for (auto& c : ch) {
@@ -289,7 +290,9 @@ void App::drawAlert(Rect r, const std::string& title) {
         if (x > q.x + q.w - k && y < q.y + k) d = std::max(d, std::hypot(x - (q.x + q.w - k), y - (q.y + k)) - k);
         return d;
     };
-    int tw = std::min(canvas.measureTitle(title, 38) + 60, r.w * 3 / 4);
+    int size = 38;
+    while (size > 24 && canvas.measureTitle(title, size) + 60 > r.w * 3 / 4) size--;
+    int tw = std::min(canvas.measureTitle(title, size) + 60, r.w * 3 / 4);
     {
         const Rect q = r;
         Rect big{q.x - 2, q.y - 2, q.w + 4, q.h + 4};
@@ -299,7 +302,7 @@ void App::drawAlert(Rect r, const std::string& title) {
         canvas.paint(big, {204, 44, 38}, [=](float x, float y) { return std::fabs(shape(x, y, q) + 1) - 1.2f; });
         canvas.rect({q.x + 2, q.y + head - 1, q.w - 4, 2}, {204, 44, 38});
     }
-    canvas.title(r.x + 24, r.y + 7, 38, {246, 128, 116}, title, tw - 50);
+    canvas.title(r.x + 24, r.y + 7 + (38 - size) * 2 / 3, size, {246, 128, 116}, title, tw - 50);
 }
 
 void App::toggle(int x, int y, bool on) {

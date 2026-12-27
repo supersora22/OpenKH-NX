@@ -1,4 +1,4 @@
-# OpenKH-NX 0.9.2
+# OpenKH-NX 0.9.3
 
 By **supersora22**.
 
@@ -18,13 +18,13 @@ It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on t
 3. Choose the game with the D-pad (left or right). The three games are always shown at the top.
 4. Get some mods, in any of these ways:
    - In the Download tab (`ZL`/`ZR`), straight from GitHub.
-   - Copy them to `/switch/openkh-nx/install/` as `.zip`, `.bbspcpatch`, `.kh1pcpatch` or `.kh2pcpatch`, then use `−` > Install mods from .zip.
+   - Copy them to `/switch/openkh-nx/install/` as `.zip`, `.bbspcpatch`, `.kh1pcpatch` or `.kh2pcpatch`, then use Download > Install mods from .zip.
    - Copy them already unzipped to `/switch/openkh-nx/mods/bbs/<mod>/`, `mods/kh1/<mod>/` or `mods/kh2/<mod>/`.
 5. Turn mods on with `A`, sort them with `L`/`R` and press `+` to build.
 6. Leave the app and start the game normally, without holding R.
 
 You need to open the app with R every time you want to apply changes with `+`. Playing and downloading mods don't need it.
-If you change mods often, turn on `−` > Settings > Keep the originals, and you will be able to apply them from the Album too.
+If you change mods often, turn on Settings > Keep the originals, and you will be able to apply them from the Album too.
 
 Each game has its own mods, profiles and list, and applying one doesn't touch the others.
 
@@ -36,14 +36,19 @@ If two mods change the same file, the one higher in the list wins, as on PC. The
 ## Language
 
 English and Spanish. The app uses the console's language (English if it isn't Spanish), and you can change it in
-`−` > Settings > Idioma / Language.
+Settings > Idioma / Language.
 
 To add another one, copy `code/source/languages/es.inc`, translate the second column, register it in `code/source/core/lang.cpp`
 and check that nothing is missing with `code/tools/languages.py`.
 
-## Updating the app
+## Updates
 
-Use `−` > Settings > Update the app. It downloads the latest release from GitHub and asks before installing it.
+When it opens, the app checks GitHub for a new version of itself and of the mods you installed from there. Without a connection it skips it.
+
+- **The app:** a window asks if you want to install the new version. You can also use Settings > Update the app.
+- **The mods:** the ones to update are marked "New version" in the Mods tab, with a green dot on their game. Select one, press `−` and choose
+  Update the selected mod, then apply it with `+`. The same menu has Look for updates.
+
 Your mods, profiles and settings are kept.
 
 ## Profiles
@@ -77,7 +82,7 @@ atmosphere/      optional, Switch only
 
 - The app downloads the main branch, or the one you give with `user/repository@branch`. That way a single repository can hold
   the catalogue in its main branch and one mod in each of the others. In the catalogue: `{ "repo": "your-user/switch-mods@my-mod" }`.
-- "Look for updates" compares the latest commit. Updating an installed mod downloads only the files that changed; if most of them did, or GitHub doesn't give the file list, it downloads the whole mod.
+- The app compares the latest commit to know if there is an update. Updating an installed mod downloads only the files that changed; if most of them did, or GitHub doesn't give the file list, it downloads the whole mod.
 - GitHub doesn't accept files over 100 MB, and Git LFS files aren't included in the download.
 - Don't upload `bbs_*`, `kh1_*` or `kh2_*` `.hed/.pkg` files: list the files in `mod.yml`.
 - If you have too many files to list, leave `assets` out and put them in package folders next to `mod.yml`
@@ -109,7 +114,6 @@ Anyone can also install your mod by typing `user/repository`. To have your own l
 A list can also hide repositories that use the topic: `"hidden": [ "user/repository" ]`, next to `mods`.
 
 Add it in the app in Download > Add a catalogue (it is saved in `/switch/openkh-nx/catalogs.txt`).
-The app comes with [nswitch-kh-mods](https://github.com/supersora22/nswitch-kh-mods), a list of mods that work on Switch. You can submit yours there.
 
 ## For modders
 
@@ -133,7 +137,7 @@ inside the `.arc` (4 bytes, little-endian). Any texture that isn't in the table 
 
 You don't need to extract anything to use mods: the app reads the game directly. This is for making them.
 
-`−` > Extract game files opens a browser. `A` enters a folder, `X` extracts the selection
+Settings > Extract game files opens a browser. `A` enters a folder, `X` extracts the selection
 (a file, a folder or everything) and `Y` includes or leaves out the HD textures.
 
 Files are saved uncompressed in `/switch/openkh-nx/extracted/<game>/original` and `.../remastered`, with the same
@@ -151,7 +155,7 @@ layout OpenKH uses on PC. Extracting all of Birth by Sleep takes about 9.6 GB an
   Turning the option off deletes them.
 - **The read permission:** it adds the games of the collection to the list of programs homebrew can read, inside `/atmosphere/hbl.nsp`.
   It applies to all your homebrew. The original is kept in `/switch/openkh-nx/hbl-original.nsp`, and you can undo it in
-  `−` > Settings > Remove the read permission. Updating Atmosphère removes it, and the app will ask again.
+  Settings > Remove the read permission. Updating Atmosphère removes it, and the app will ask again.
   If the homebrew menu ever stops opening, use a PC to copy `hbl-original.nsp` over `/atmosphere/hbl.nsp`.
 - **The log:** the result of the last build is in `/switch/openkh-nx/log.txt`.
 

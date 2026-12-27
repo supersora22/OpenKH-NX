@@ -16,4 +16,5 @@ struct HttpError : Error { int status; HttpError(int s, const std::string& m) : 
 // sink gets the body in chunks; total is -1 if the server doesn't say
 using Sink = std::function<void(const uint8_t* d, size_t n, int64_t total)>;
 void httpGet(const Connector& net, const std::string& url, const Sink& sink);
+std::string httpLocation(const Connector& net, const std::string& url);      // where it redirects to, without following it; empty if it doesn't
 std::string httpText(const Connector& net, const std::string& url, size_t limit = 4 << 20);

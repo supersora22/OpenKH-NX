@@ -67,7 +67,7 @@ but two were misspelled names:
 | `he00_05.img/-24106.dds` | `he00_05.img/-24506.dds` |
 | `po01.ard/64d00.dds` | `po01.ard/-64d00.dds` (the hyphen was missing) |
 
-To see the real names: in the app, `−` > Extract game files. The HD ones are saved in `remastered/`.
+To see the real names: in the app, Settings > Extract game files. The HD ones are saved in `remastered/`.
 
 ## Textures
 

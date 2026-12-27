@@ -19,7 +19,7 @@ struct Reader {
 };
 }
 
-void httpGet(const Connector& net, const std::string& first, const Sink& sink) {
+static void request(const Connector& net, const std::string& first, const Sink& sink, std::string* redirect) {
     std::string url = first;
     for (int hop = 0; hop < 6; hop++) {
         if (!startsWith(url, "https://")) throw Error(T("Only https addresses are accepted"));
@@ -43,6 +43,7 @@ void httpGet(const Connector& net, const std::string& first, const Sink& sink) {
         }
         if (code >= 300 && code < 400 && !location.empty()) {
             url = location[0] == '/' ? "https://" + host + location : location;
+            if (redirect) { *redirect = url; return; }
             continue;
         }
         if (code != 200)
@@ -69,6 +70,15 @@ void httpGet(const Connector& net, const std::string& first, const Sink& sink) {
         }
     }
     throw Error(T("Too many redirects"));
+}
+
+void httpGet(const Connector& net, const std::string& url, const Sink& sink) { request(net, url, sink, nullptr); }
+
+std::string httpLocation(const Connector& net, const std::string& url) {
+    struct Body {};
+    std::string to;
+    try { request(net, url, [](const uint8_t*, size_t, int64_t) { throw Body(); }, &to); } catch (const Body&) {}
+    return to;
 }
 
 std::string httpText(const Connector& net, const std::string& url, size_t limit) {

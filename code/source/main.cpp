@@ -179,6 +179,13 @@ public:
         p.game = err.empty() ? "game:" : "";
         return err;
     }
+    bool online() override {
+        if (R_FAILED(nifmInitialize(NifmServiceType_User))) return true;       // unknown: let it try
+        NifmInternetConnectionType type; u32 signal; NifmInternetConnectionStatus st = (NifmInternetConnectionStatus)0;
+        Result rc = nifmGetInternetConnectionStatus(&type, &signal, &st);
+        nifmExit();
+        return R_SUCCEEDED(rc) && st == NifmInternetConnectionStatus_Connected;
+    }
     double seconds() override { return armTicksToNs(armGetSystemTick()) / 1e9; }
     PadState pad;
     bool closing = false;

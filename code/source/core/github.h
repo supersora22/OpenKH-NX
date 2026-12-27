@@ -2,8 +2,9 @@
 // Mods in public GitHub repositories, and catalogues in the format of OpenKH/mods-manager-feed.
 #include "builder.h"
 #include "net.h"
+#include <map>
 
-struct CatalogMod { std::string repo, title, author, description; bool installed = false, update = false, scripts = false; };
+struct CatalogMod { std::string repo, title, author, description; bool installed = false, scripts = false; };
 
 // "user/repo" or "user/repo@branch" from whatever is typed (a github.com address too). Empty if it isn't valid.
 std::string parseRepo(const std::string& text);
@@ -23,7 +24,7 @@ public:
     std::vector<CatalogMod> catalog(const Progress& cb);
     int addCatalog(const std::string& text);                // checks it and saves it; returns how many mods it has
     std::string headCommit(const std::string& repo);        // latest published version
-    std::vector<std::string> updates(const Progress& cb);   // installed repos with a new version
+    std::map<std::string, std::string> heads(const std::vector<ModSource>& mods, const Progress& cb);     // repository in lower case -> its latest commit
     const Game* install(const std::string& repo, const Progress& cb);
     std::string summary;                                    // after installing: what was downloaded, if it was only the changes
 private:

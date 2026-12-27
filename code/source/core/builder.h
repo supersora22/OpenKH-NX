@@ -54,6 +54,8 @@ struct Conflict { std::string winner, loser; std::vector<std::string> files; }; 
 
 enum class InstallState { None, Ours, Incomplete, Foreign };
 
+struct ModSource { const Game* game; std::string id, repo, commit; };      // installed mod that came from GitHub
+
 class Library {
 public:
     explicit Library(Paths p) : paths(std::move(p)) {}
@@ -70,6 +72,7 @@ public:
     std::string renameProfile(const std::string& from, const std::string& to);
     void deleteProfile(const std::string& name);
 
+    std::vector<ModSource> sources() const;     // the ones of every game
     // Files changed by two active mods at once, and which one stays. It only reads the mod.yml files.
     std::vector<Conflict> conflicts() const;
     std::string titleOf(const std::string& id) const;
