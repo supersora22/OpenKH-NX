@@ -1,6 +1,7 @@
 #include "builder.h"
 #include "hbl.h"
 #include "bbs.h"
+#include "cvbl.h"
 #include "kh1.h"
 #include "kh2.h"
 #include "zip.h"
@@ -204,6 +205,8 @@ std::string Library::signature() const {
     std::string s;
     for (auto& m : mods) if (m.enabled) {
         s += m.id + "\n" + m.commit + "\n";
+        // Versions before 0.9.5 didn't correct the models: those mods have to be applied again
+        for (auto& a : m.assets) if (extensionOf(a.name) == ".cvbl") { s += "cvbl\n"; break; }
         for (auto& o : optional) if (startsWith(o, (m.id + "|").c_str())) s += o + "\n";
     }
     return hex(md5(s));
@@ -601,7 +604,7 @@ void setName(RemEntry& e, const std::string& n) {
 
 // Builds and writes a game file. Returns the bytes written.
 int32_t writeAsset(File& out, int64_t at, const std::string& name, Replacement& r, Package* pk, const HedEntry* e, int32_t& actual, BuildResult& res, const Game& g) {
-    const bool bbs = !strcmp(g.id, "bbs"), kh2 = !strcmp(g.id, "kh2");
+    const bool bbs = !strcmp(g.id, "bbs"), kh2 = !strcmp(g.id, "kh2"), kh1 = !strcmp(g.id, "kh1");
     if (!r.raw.empty() && r.original.empty() && r.hd.empty()) {
         Bytes b = readFile(r.raw);
         actual = rd<int32_t>(b, 0);
@@ -711,6 +714,7 @@ int32_t writeAsset(File& out, int64_t at, const std::string& name, Replacement& 
         const std::string* p = findHd(r.hd, rem[i].str(), used);
         if (p) {
             Bytes d = readFile(*p);
+            if (kh1 && extensionOf(used) == ".cvbl") fixStrips(d);
             usedNames.insert(used);
             if (used != rem[i].str() && toLower(used) != toLower(rem[i].str())) setName(rem[i], used);
             rem[i].compressed = extensionOf(used) == ".png" ? -1 : (src[i] < 0 || rem[i].compressed >= 0 ? 0 : rem[i].compressed);

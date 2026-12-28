@@ -135,11 +135,18 @@ void scanPax(const Bytes& b, size_t at, Slots& o) {
         }
         std::stable_sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.group < y.group; });
         std::map<int16_t, uint32_t> base;
+        int32_t other = 0;
         for (size_t t = 0; t < v.size(); t++) {
             base.emplace(v[t].group, v[t].off + 0x20);
             int32_t f = (int32_t)(dpd + base[v[t].group]);          // in effects the game doesn't set the flag
+            const bool same = t && v[t].group == v[t - 1].group;
+            if (!same) other = 0;
             // The ones that only shift another texture share its HD version
-            if (t && v[t].group == v[t - 1].group && (v[t].shift || v[t - 1].shift)) o.back() = f;
+            if (same && (v[t].shift || v[t - 1].shift)) o.back() = f;
+            else if (same) {                                        // the same image with another palette: +1, +2...
+                if (!other) o.back() = f + ++other + Hd;
+                o.push_back(f + ++other + Hd);
+            }
             else o.push_back(f);
         }
     }

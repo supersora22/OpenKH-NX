@@ -1,4 +1,4 @@
-# OpenKH-NX 0.9.4
+# OpenKH-NX 0.9.5
 
 By **supersora22**.
 

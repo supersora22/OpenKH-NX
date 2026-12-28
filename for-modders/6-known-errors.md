@@ -10,6 +10,7 @@ Problems we have already run into, so you don't have to.
 | A menu is empty | That language's file is missing, or the texture isn't in the `.arc` | Change it in every language |
 | The new `.arc` has no textures | The table at the end is missing | [`texture-table.html`](texture-table.html) |
 | The `.lub` fails or reads garbage | Its size isn't a multiple of 4096 | Pad it with spaces |
+| A KH1 model that looks right on PC has missing or stretched triangles | The Switch version only draws strips of its `.cvbl` that start with exactly two vertices without a triangle (`00 10` at `+14` of the vertex) | OpenKH-NX 0.9.5 or later corrects it when it applies the mod. Without the app, repeat the two previous vertices with `00 10` every time a strip is cut |
 | KHPCPatchManager crashes with KH2 from Switch | `kh2_first` has a file that isn't in the name lists | Use OpenKH-NX, or the Switch version of KHPCPatchManager |
 | Git breaks game files | It converts the line endings | `.gitattributes` with `* -text` |
 
