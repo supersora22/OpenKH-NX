@@ -3,7 +3,7 @@
 How to bring a mod with code from the Switch 1 version to the **native Switch 2 version**. File mods need no changes.
 
 > **What has been tested.** On a real Switch 2: modules load, and they can open the SD card, read files and copy the executable.
-> The hooks in `nx2.h` have only been tested on a PC, on the real executables of the three games, **not on a console yet**.
+> `nx2_start` and `nx2_hook` work there too: tested with one hook in Birth by Sleep. In KH1 and KH2, and for `nx2_write` and `nx2_gate`, only on a PC with the real executables.
 
 ## Addresses
 

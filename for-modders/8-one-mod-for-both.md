@@ -2,7 +2,8 @@
 
 How to pack a mod so that the same repository works in OpenKH-NX (Switch 1, Atmosphère) and OpenKH-NX2 (Switch 2, kaiHEN).
 
-> The Switch 2 app and its code mods haven't been tested on a real console yet. What is said here about them comes from tests on a PC and from kaiHEN's documentation.
+> On a real Switch 2, only one hook in Birth by Sleep has been tested, and it works. The rest of what is said here about Switch 2 comes from tests on a PC and from
+> kaiHEN's documentation.
 
 ## What each console takes
 
