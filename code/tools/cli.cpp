@@ -74,6 +74,6 @@ int main(int c, char** v) try {
     else if (cmd == "restore") l.restore();
     else if (cmd == "ask") printf("originals asked for: %d\n", l.askOriginals());
     else if (cmd == "build") { auto r = l.build(prog, scratch); printf("mods=%d changed=%d new=%d hd=%d loose=%d\n", r.mods, r.replaced, r.added, r.hd, r.loose); for (auto& w : r.warnings) printf("  ! %s\n", w.c_str()); }
-    printf("state=%d up_to_date=%d\n", (int)l.installState(), l.upToDate());
+    printf("state=%d up_to_date=%d\n", (int)l.installState(), l.upToDate(l.installState()));
     return 0;
 } catch (const std::exception& e) { fprintf(stderr, "ERROR: %s\n", e.what()); return 1; }

@@ -19,9 +19,12 @@ App::App(Host& h, Paths p) : host(h), lib(std::move(p)) {}
 void App::start() {
     auto last = readLines(lib.paths.gameFile());
     if (!last.empty()) if (auto* g = findGame(last[0])) lib.paths.g = g;
+    host.busy(true);
+    backdrop(); host.present(canvas);       // something to see while the card is read
     host.openGame(lib.paths);
     try { lib.prepareFolders(); refresh(); }
-    catch (const std::exception& e) { message(T("The SD card can't be used"), {e.what()}, true); startCheck = false; return; }
+    catch (const std::exception& e) { host.busy(false); message(T("The SD card can't be used"), {e.what()}, true); startCheck = false; return; }
+    host.busy(false);
     if (state == InstallState::Incomplete)
         message(T("The last build didn't finish"), {T("Press + to build again, or use Settings > Remove all mods."), T("Don't start the game until you do.")}, true);
     else if (!nx2 && !baseError.empty() && lib.access() == Library::Access::Missing) noGame();      // if the permission is already there, a warning when applying is enough
@@ -30,7 +33,7 @@ void App::start() {
 void App::askUpdate(const std::string& version) {
     ask(fmt(T("Update to %s?"), version.c_str()), fmt(T("There is a new version of OpenKH-NX. You have %s now. Your mods, profiles and settings aren't touched."), APP_VERSION), [this] {
         run(T("Updating the app"), [&](const Progress& cb) {
-            AppRelease next = fetchApp([this](const std::string& h) { return host.connect(h); }, cb);
+            AppRelease next = fetchApp(net(), cb);
             if (!newerVersion(next.version, APP_VERSION)) { message(T("The app is up to date"), {fmt(T("You have %s, the latest release."), APP_VERSION)}); return; }
             replaceChecked(lib.paths.self, next.nro);
             message(T("App updated"), {fmt(T("Close the app and open it again to use %s."), next.version.c_str())});
@@ -41,17 +44,16 @@ void App::askUpdate(const std::string& version) {
 void App::updateApp() {
     std::string version;
     run(T("Looking for a new version"), [&](const Progress& cb) {
-        auto net = [this](const std::string& h) { return host.connect(h); };
         cb("", 0);
-        version = latestVersion(net);
-        if (version.empty()) version = fetchApp(net, cb).version;
+        version = latestVersion(net());
+        if (version.empty()) version = fetchApp(net(), cb).version;
         if (!newerVersion(version, APP_VERSION)) message(T("The app is up to date"), {fmt(T("You have %s, the latest release."), APP_VERSION)});
     });
     if (screen != Screen::Message) askUpdate(version);
 }
 
 void App::checkMods(const Progress& cb, std::vector<std::string>& warnings) {
-    Github g(lib, [this](const std::string& h) { return host.connect(h); });
+    Github g(lib, net());
     for (auto& h : g.heads(lib.sources(), cb)) heads[h.first] = h.second;
     warnings = g.warnings;
 }
@@ -60,16 +62,43 @@ void App::checkMods(const Progress& cb, std::vector<std::string>& warnings) {
 void App::openingCheck() {
     startCheck = false;
     if (!host.online()) return;
-    std::string version;
-    run(T("Looking for updates"), [&](const Progress& cb) {
-        std::vector<std::string> w;
-        try {
-            cb("OpenKH-NX", 0);
-            version = latestVersion([this](const std::string& h) { return host.connect(h); });
-            checkMods(cb, w);
-        } catch (const std::exception&) {}
-    });
-    if (screen != Screen::Message && newerVersion(version, APP_VERSION)) askUpdate(version);
+    check = std::make_unique<Check>();
+    check->mods = lib.sources();
+    Check* c = check.get();
+    Host* h = &host;
+    Library* l = &lib;              // Github only uses it for installing
+    try {
+        check->run = std::thread([c, h, l] {
+            auto net = [h](const std::string& name) { return h->connect(name); };
+            try {
+                c->version = latestVersion(net);
+                if (!c->stop) c->heads = Github(*l, net).heads(c->mods, [c](const std::string&, float) { return !c->stop; });
+            } catch (const std::exception&) {}
+            c->done = true;
+        });
+    } catch (const std::exception&) { check.reset(); }
+}
+
+void App::stopCheck() {
+    if (!check) return;
+    if (!check->done) { check->stop = true; host.refuse(true); }
+    check->run.join();
+    host.refuse(false);
+    check.reset();
+}
+
+void App::endCheck() {
+    check->run.join();
+    const auto c = std::move(check);
+    for (auto& h : c->heads) heads[h.first] = h.second;
+    markOutdated();
+    dirty = true;
+    if (newerVersion(c->version, APP_VERSION)) askUpdate(c->version);
+}
+
+void App::markOutdated() {
+    outdated.clear();
+    if (!heads.empty()) for (auto& m : lib.sources()) { auto h = heads.find(toLower(m.repo)); if (h != heads.end() && h->second != m.commit) outdated.insert(m.game); }
 }
 
 void App::lookForUpdates() {
@@ -147,10 +176,9 @@ void App::refresh() {
     changed();
     baseError.clear(); baseText.clear();
     try { baseText = lib.describeBase(); } catch (const std::exception& e) { baseError = e.what(); }
-    kept = nx2 && baseError.empty() ? (int)((lib.keptSize() + (1 << 20) - 1) >> 20) : 0;
+    kept = nx2 && baseError.empty() ? -1 : 0;
     sel = std::clamp(sel, 0, std::max(0, (int)lib.mods.size() - 1));
-    outdated.clear();
-    if (!heads.empty()) for (auto& m : lib.sources()) { auto h = heads.find(toLower(m.repo)); if (h != heads.end() && h->second != m.commit) outdated.insert(m.game); }
+    markOutdated();
     previewFor.clear(); preview = Image();
     selTime = host.seconds();
     dirty = true;
@@ -279,6 +307,7 @@ std::vector<App::MenuItem> App::settingItems() {
         if (!baseError.empty()) noGame(); else message(T("The game reads fine"), {T("Read from: ") + baseText});
     }});
     }
+    if (kept < 0) kept = (int)((lib.keptSize() + (1 << 20) - 1) >> 20);
     if (kept) v.push_back({T("Delete the saved originals"), fmt(T("They take %d MB. The mods already applied keep working"), kept), [this] {
         ask(T("Delete the saved originals?"), T("To apply mods again you'll have to open the game once first."), [this] {
             run(T("Deleting"), [&](const Progress&) { lib.dropOriginals(); });
@@ -291,6 +320,7 @@ std::vector<App::MenuItem> App::settingItems() {
     for (auto& l : all) if (language() != l.code) others += (others.empty() ? "" : ", ") + std::string(l.name);
     v.push_back({"Idioma / Language: " + std::string(all[(next + all.size() - 1) % all.size()].name), "A: " + std::string(all[next].name), [this, next] {
         std::string c = languages()[next].code;
+        stopCheck();                    // its thread reads the texts too
         setLanguage(c);
         try { writeFile(lib.paths.languageFile(), c.data(), c.size()); } catch (const std::exception& e) { message(T("It couldn't be completed"), {e.what()}, true); return; }
         refresh();
@@ -301,8 +331,10 @@ std::vector<App::MenuItem> App::settingItems() {
 
 bool App::frame(uint32_t b) {
     int before = sel;
-    if (b) dirty = true;
+    if (b) { dirty = true; lastInput = host.seconds(); }
+    if (compare && !b && shown) findClashes();
     if (startCheck && !b && shown && screen == home) openingCheck();
+    if (check && check->done && !b && screen == home && host.seconds() - lastInput > 1) endCheck();      // not under a button being pressed
     // Tabs: Mods, Profile, Download, Settings
     if ((b & (BtnZL | BtnZR)) && screen == home) {
         int t = home == Screen::List ? 0 : home == Screen::Profiles ? 1 : home == Screen::Catalog ? 2 : 3;
@@ -402,7 +434,7 @@ bool App::frame(uint32_t b) {
                 bool ok = false;
                 run(T("Reading the catalogue"), [&](const Progress& cb) {
                     cb(t, 0);
-                    Github g(lib, [this](const std::string& h) { return host.connect(h); });
+                    Github g(lib, net());
                     g.addCatalog(t);
                     ok = true;
                 });
@@ -748,7 +780,7 @@ void App::openCatalog() {
     if (catalog.empty()) {
         std::vector<std::string> w;
         run(T("Reading the catalogues"), [&](const Progress& cb) {
-            Github g(lib, [this](const std::string& h) { return host.connect(h); });
+            Github g(lib, net());
             catalog = g.catalog(cb);
             w = g.warnings;
         });
@@ -767,7 +799,7 @@ void App::askEarly(std::vector<std::string>& l) {
 
 void App::installRepo(std::string repo) {       // a copy: installing reloads the list it may come from
     run(T("Downloading from GitHub"), [&](const Progress& cb) {
-        Github g(lib, [this](const std::string& h) { return host.connect(h); });
+        Github g(lib, net());
         const bool had = std::any_of(lib.mods.begin(), lib.mods.end(), [&](auto& m) { return toLower(m.repo) == toLower(repo); });
         const Game* of = g.install(repo, cb);
         std::vector<std::string> l;
@@ -986,12 +1018,20 @@ void App::drawSettings() {
 // ---------------------------------------------------------------- conflicts
 
 void App::changed() {
-    upToDate = lib.upToDate();
+    upToDate = lib.upToDate(state);
+    clashes.clear();
+    compare = true;                 // it can take a while: first the list is shown
+}
+
+void App::findClashes() {
+    compare = false;
     clashes = lib.conflicts();
+    dirty = true;
 }
 
 void App::showClashes() {
     if (lib.mods.empty()) return;
+    if (compare) findClashes();
     const std::string& id = lib.mods[sel].id;
     std::vector<std::string> l;
     for (auto& c : clashes) {

@@ -84,10 +84,10 @@ __attribute__((visibility("hidden"))) void moduleInit(void) {
 |---|---|
 | `nx2_start(game)` | Checks the game and its version, and opens the session with kaiHEN. Call it first |
 | `nx2_hook(rva, mine, &original)` | At the start of a function, or on a `bl` to change only that call |
-| `nx2_write(rva, old, now, bytes)` | Changes instructions or read-only data. If the old bytes don't match, it writes nothing |
+| `nx2_write(rva, old, now, bytes)` | Changes instructions, constants or data. If the old bytes don't match, it writes nothing (`0x35C`) |
 | `nx2_gate(rva, mine)` | A fixed address inside `main` that leads to one of your functions |
 
-- They return `0` if it went well.
+- They return `0` if it went well. `0x1759` is kaiHEN saying that the place isn't code or constants: use the current `nx2.h`, which writes normal data directly.
 - **Call them only from the module's start function**, before the game runs. Later on, another thread could be running what you change.
 - They can't go on a conditional branch (`b.eq`, `cbz`, `tbz`): choose another instruction.
 - In a hook in the middle of a function, keep every register except `x16` and `x17`.

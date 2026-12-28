@@ -88,7 +88,7 @@ public:
     bool optionalOn(const Mod& m, const std::string& asset) const { return optional.count(m.id + "|" + asset) > 0; }
 
     InstallState installState() const;
-    bool upToDate() const;          // what is applied matches the current list
+    bool upToDate(InstallState now) const;          // what is applied matches the current list
     int enabledCount() const { int n = 0; for (auto& m : mods) n += m.enabled; return n; }
     bool hasPrevious() const { return fileExists(paths.previous() + "/" + paths.g->first() + ".hed"); }
     // Describes where the original files come from; throws Error if any are missing
@@ -118,6 +118,7 @@ public:
     bool gameUpdated() const;                               // Switch 2: what was built is for another version of the game
 
 private:
+    mutable std::map<std::pair<std::string, std::string>, bool> same_;      // files of two mods already compared
     std::vector<std::string> missing;   // mods of the profile that aren't on the SD card now
     std::string profileFile(const std::string& n) const { return paths.profiles() + "/" + n + ".txt"; }
     std::string newProfileName(const std::string& n, const std::string& except) const;
@@ -125,7 +126,8 @@ private:
     void adoptForeign();
     void dropCopies();
     void keepUsed(std::vector<std::unique_ptr<Package>>& base, const Progress& cb);
-    std::vector<std::string> gameFiles(const Mod& m, bool all) const;     // names of the game files a mod touches
+    // whole: gets the ones whose original contents are needed. For the others, which are replaced, the header is enough
+    std::vector<std::string> gameFiles(const Mod& m, bool all, std::set<std::string>* whole = nullptr) const;     // names of the game files a mod touches
     void restorePackage();
     void deploy(const std::vector<const Mod*>& on, BuildResult& res, const Progress& cb);
     void markApplied(bool package);

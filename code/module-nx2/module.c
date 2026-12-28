@@ -7,8 +7,10 @@
 // It doesn't change the game's code: it points the links that the game's modules have to nn::fs's functions at the
 // ones below. If anything fails, the game goes on with its own files.
 // On the card, /switch/openkh-nx2/games/<game>/ has:
-//   need.bin               the app's request: "OKNXNEED", number (4), 0 (4), md5 of each name (16), sorted
+//   need.bin               the app's request: "OKNXNEED", number of whole files (4), number of files whose header is enough (4), md5 of each
+//                          name (16): first the whole ones and then the others, each group sorted
 //   originals/<package>.hed, .len (size of the .pkg, 8 bytes) and <package>/<md5>.bin
+//   originals/<package>.small   md5 and header (16 + 16) of the files that are only replaced and have no HD assets
 //   out/<first>.hed        the index the app built
 //   out/<first>.pkg        what goes after the original .pkg
 //   out/info.bin           "OKNXOUT1", hash of the original .hed (8), size of the original .pkg (8), of the rest (8), of the .hed (8)
@@ -187,7 +189,7 @@ static bool prepared, built;    // built: the app's package is valid for this ga
 static s64 builtBase;
 
 enum { MaxNeed = 16384 };
-static struct { char magic[8]; u32 count, zero; u8 name[MaxNeed][16]; } need;
+static struct { char magic[8]; u32 count, light; u8 name[MaxNeed][16]; } need;
 static u8 found[MaxNeed];
 static u8 chunk[0x40000] __attribute__((aligned(4096)));
 
@@ -232,8 +234,7 @@ static Rc copyTo(FileHandle h, s64 off, s64 size, const char* name) {
     return serviceDispatch(&sd, 5, .buffer_attrs = {SfBufferAttr_HipcPointer | SfBufferAttr_In, SfBufferAttr_HipcPointer | SfBufferAttr_In}, .buffers = {{from, sizeof from}, {where, sizeof where}});
 }
 
-static int wanted(const u8* md5) {      // place in the request, or -1
-    int a = 0, b = (int)need.count - 1;
+static int wanted(const u8* md5, int a, int b) {      // place in the request between a and b, or -1
     while (a <= b) {
         const int m = (a + b) / 2;
         int c = 0;
@@ -246,16 +247,31 @@ static int wanted(const u8* md5) {      // place in the request, or -1
 
 static void fail(const char* what, Rc rc) { Line l = {.n = 0}; put(&l, "error "); put(&l, what); put(&l, " 0x"); hexa(&l, rc, 8); say(&l); }
 
+// Adds headers to originals/<package>.small
+static Rc addSmall(const char* name, size_t d, const u8* b, u64 n) {
+    static char p[80];
+    Service f;
+    s64 size = 0;
+    memcpy(p, name, d); memcpy(p + d, ".small", 7);
+    setPath(data, p, "");
+    Result rc = sdOpen(2 | 4, &f);
+    if (R_FAILED(rc) && (R_FAILED(rc = sdCreate(0)) || R_FAILED(rc = sdOpen(2 | 4, &f)))) return rc;
+    rc = sdSize(&f, &size);
+    if (R_SUCCEEDED(rc)) rc = sdWrite(&f, size & ~31, b, n, true);
+    serviceClose(&f);
+    return rc;
+}
+
 // Before the game reads its first index: leaves on the card what the app asked for, and checks what it built
 static void prepare(void) {
     char p[64], name[80];
     Line l = {.n = 0};
-    u64 got = 0, copied = 0, bytes = 0;
+    u64 got = 0, copied = 0, bytes = 0, headers = 0;
     bool ok = true;
     memset(&need, 0, 16);
-    if (readSmall("need.bin", &need, sizeof need, &got) && *(const u64*)need.magic == 0x4445454e584e4b4f && need.count <= MaxNeed && got == 16 + (u64)need.count * 16) {
-        put(&l, "asked for "); num(&l, need.count); say(&l);
-    } else need.count = 0;
+    if (readSmall("need.bin", &need, sizeof need, &got) && *(const u64*)need.magic == 0x4445454e584e4b4f && need.count <= MaxNeed && need.light <= MaxNeed - need.count && got == 16 + (u64)(need.count + need.light) * 16) {
+        put(&l, "asked for "); num(&l, need.count); put(&l, " whole, "); num(&l, need.light); put(&l, " headers"); say(&l);
+    } else need.count = need.light = 0;
     setPath(data, "originals", ""); sdMkdir();
     u64 firstHash = 0; s64 firstPkg = 0;
     for (u32 k = 0; k < Games[game].packages && ok; k++) {
@@ -296,6 +312,7 @@ static void prepare(void) {
         if (!rc && !known) {
             name[d] = 0; setPath(data, name, ""); sdDeleteTree(); sdMkdir();        // the pieces were from another version
             memcpy(name + d, ".hed", 5); setPath(data, name, ""); sdDelete();
+            memcpy(name + d, ".small", 7); setPath(data, name, ""); sdDelete();
             memcpy(name + d, ".len", 5); setPath(data, name, ""); sdDelete();
             rc = sdCreate(8);
             if (R_SUCCEEDED(rc) && R_SUCCEEDED(rc = sdOpen(2, &f))) { rc = sdWrite(&f, 0, &total, 8, true); serviceClose(&f); }
@@ -306,16 +323,29 @@ static void prepare(void) {
         name[d] = 0; setPath(data, name, ""); sdMkdir();        // the app deletes it with the pieces
         // The pieces. The first package that has a file is the one the game uses
         static u8 entries[0x2000] __attribute__((aligned(16)));
-        for (s64 at = 0; at < size && !rc && need.count; at += sizeof entries) {
+        static u8 small[0x4000];
+        u32 smalls = 0;
+        for (s64 at = 0; at < size && !rc && need.count + need.light; at += sizeof entries) {
             const u64 n = size - at < (s64)sizeof entries ? (u64)(size - at) : sizeof entries;
             if ((rc = romRead(hed, at, entries, n))) break;
             for (u64 i = 0; i + 32 <= n && !rc; i += 32) {
-                const int m = wanted(entries + i);
+                int m = wanted(entries + i, 0, (int)need.count - 1);
+                if (m < 0) m = wanted(entries + i, (int)need.count, (int)(need.count + need.light) - 1);
                 if (m < 0 || found[m]) continue;
                 found[m] = 1;
                 const s64 off = *(const s64*)(entries + i + 16);
                 const s32 length = *(const s32*)(entries + i + 24);
                 if (length <= 0 || off < 0 || off + length > total) continue;
+                if ((u32)m >= need.count && length >= 16) {
+                    u8* q = small + smalls;
+                    if ((rc = romRead(pkg, off, q + 16, 16))) break;
+                    if (!*(const u32*)(q + 20)) {           // no HD assets
+                        memcpy(q, entries + i, 16);
+                        smalls += 32; headers++;
+                        if (smalls == sizeof small) { rc = addSmall(name, d, small, smalls); smalls = 0; }
+                        continue;
+                    }
+                }
                 Line t = {.n = 0};
                 put(&t, name); t.n = d; put(&t, "/");
                 for (int b = 0; b < 16; b++) hexa(&t, entries[i + b], 2);
@@ -328,11 +358,12 @@ static void prepare(void) {
                 if (!rc) { copied++; bytes += length; }
             }
         }
+        if (!rc && smalls) rc = addSmall(name, d, small, smalls);
         if (rc) { fail(label, rc); ok = false; }
         rClose(hed); rClose(pkg);
     }
-    if (need.count) {
-        put(&l, "copied "); num(&l, copied); put(&l, " files, "); num(&l, bytes); put(&l, " bytes"); put(&l, ok ? "" : ", not finished"); say(&l);
+    if (need.count + need.light) {
+        put(&l, "copied "); num(&l, headers); put(&l, " headers and "); num(&l, copied); put(&l, " files, "); num(&l, bytes); put(&l, " bytes"); put(&l, ok ? "" : ", not finished"); say(&l);
         if (ok) { setPath(data, "need.bin", ""); sdDelete(); }          // done
     }
     struct { u64 magic, hash; s64 base, rest, hed; } info;
@@ -497,6 +528,6 @@ HIDDEN void moduleInit(void) {          // rtld runs it before the game
     sdDelete();
     if (R_FAILED(sdCreate(0)) || R_FAILED(sdOpen(2 | 4, &report))) report.session = 0;
     Line l = {.n = 0};
-    put(&l, "OpenKH-NX module 1"); say(&l);
+    put(&l, "OpenKH-NX module 2"); say(&l);
     install();
 }

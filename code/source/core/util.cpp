@@ -7,6 +7,9 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
 
 std::string fmt(const char* f, ...) {
     char buf[1024];
@@ -205,6 +208,21 @@ std::vector<DirItem> listDir(const std::string& p) {
     closedir(d);
     std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return toLower(a.name) < toLower(b.name); });
     return r;
+}
+int64_t folderSize(const std::string& p) {
+    int64_t n = 0;
+#ifdef __SWITCH__
+    FsFileSystem* fs; char path[FS_MAX_PATH];
+    if (fsdevTranslatePath(p.c_str(), &fs, path) < 0) return 0;
+    FsDir d;
+    if (R_FAILED(fsFsOpenDirectory(fs, path, FsDirOpenMode_ReadFiles, &d))) return 0;
+    std::vector<FsDirectoryEntry> e(64);
+    for (s64 k = 0; R_SUCCEEDED(fsDirRead(&d, &k, e.size(), e.data())) && k > 0;) for (s64 i = 0; i < k; i++) n += e[i].file_size;
+    fsDirClose(&d);
+#else
+    for (auto& f : listDir(p)) if (!f.isDir) n += std::max<int64_t>(0, fileSize(p + "/" + f.name));
+#endif
+    return n;
 }
 void listFilesRecursive(const std::string& root, const std::string& rel, std::vector<std::string>& out) {
     for (auto& it : listDir(rel.empty() ? root : root + "/" + rel)) {

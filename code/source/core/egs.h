@@ -43,6 +43,7 @@ struct Asset {
     Bytes rawOriginal;                  // block as it is in the pkg
     int64_t remStart = 0;               // position in the pkg of the first HD asset
     Md5 name{};
+    bool small = false;                 // only its header is known
     Bytes original() const;
 };
 
@@ -63,7 +64,9 @@ public:
     void openRest(const std::string& hed, const std::string& rest, int64_t base);
     bool partial() const { return !kept_.empty(); }
     static std::string keptFile(const std::string& dir, const HedEntry& e) { return dir + "/" + hex(e.name) + ".bin"; }
-    bool has(const HedEntry& e) const { return !partial() || fileSize(keptFile(kept_, e)) == e.dataLength; }
+    // whole: false if the header is enough, which it is to replace a file that has no HD assets
+    bool has(const HedEntry& e, bool whole = true) const { return !partial() || (!whole && small_.count(e.name)) || fileSize(keptFile(kept_, e)) == e.dataLength; }
+    bool hasSmall(const Md5& n) const { return small_.count(n); }
     void keep(const HedEntry& e, const std::string& dir);   // saves an entry in `dir`
     std::vector<HedEntry> entries;
     std::string label;
@@ -77,6 +80,7 @@ private:
     int64_t base_ = 0;
     Md5 current_{};
     std::map<Md5, size_t> index_;
+    std::map<Md5, AssetHeader> small_;
     File pkg_, *shared_ = nullptr;
     File& file() { return shared_ ? *shared_ : pkg_; }
 };

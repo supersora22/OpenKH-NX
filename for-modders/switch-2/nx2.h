@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 // Our errors. Any other value is a console code (0x35c: the old bytes don't match)
-enum { NX2_OTHER_GAME = -1, NX2_OTHER_VERSION = -2, NX2_NO_KAIHEN = -3, NX2_NO_ROOM = -4, NX2_CANT_MOVE = -5, NX2_TOO_FAR = -6, NX2_NOT_STARTED = -7 };
+enum { NX2_OTHER_GAME = -1, NX2_OTHER_VERSION = -2, NX2_NO_KAIHEN = -3, NX2_NO_ROOM = -4, NX2_CANT_MOVE = -5, NX2_TOO_FAR = -6, NX2_NOT_STARTED = -7, NX2_READ_ONLY = -8 };
 
 extern void nnMain(void);
 extern uint32_t nx2_smInit(void) __asm__("_ZN2nn2sm10InitializeEv");
@@ -118,11 +118,31 @@ NX2_LOCAL int nx2_send(const Nx2Range* r, size_t n, const uint8_t* data, size_t 
     return rc ? (int)rc : written == n ? 0 : NX2_NO_KAIHEN;
 }
 
-// Changes bytes of the code or of the read-only data. Up to 4096 at once, without crossing from one segment to another.
+// What the memory at `a` is: 1 the process can write it, 0 it is code or constants (kaiHEN writes it), -1 neither
+NX2_LOCAL int nx2_kind(uintptr_t a, uint32_t bytes) {
+    struct { uint64_t addr, size; uint32_t type, attr, perm, x[3]; } m;
+    register uint64_t x0 __asm__("x0") = (uint64_t)&m; register uint64_t x1 __asm__("x1"); register uint64_t x2 __asm__("x2") = a;
+    __asm__ volatile("svc 0x06" : "+r"(x0), "=r"(x1), "+r"(x2) : : "memory", "cc", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17");
+    if ((uint32_t)x0 || a + bytes > m.addr + m.size) return -1;
+    if ((m.perm & 3) == 3) return 1;
+    return (m.type & 0xff) == 3 || (m.type & 0xff) == 8 ? 0 : -1;
+}
+
+// Changes bytes of the game: code, constants or data. Up to 4096 at once, without crossing from one segment to another.
+// kaiHEN only writes code and constants; the normal data can be written directly, and this does it.
 // `old` can be 0 to skip the check, but don't do it.
 int nx2_write(uint64_t rva, const void* old, const void* now, uint32_t bytes) {
     static uint8_t d[0x2000];
     if (!bytes || bytes > 0x1000) return NX2_CANT_MOVE;
+    if (!nx2_ro) return NX2_NOT_STARTED;
+    const int kind = nx2_kind(nx2_base + rva, bytes);
+    if (kind < 0) return NX2_READ_ONLY;
+    if (kind) {
+        volatile uint8_t* at = (volatile uint8_t*)(nx2_base + rva);
+        if (old) for (uint32_t i = 0; i < bytes; i++) if (at[i] != ((const uint8_t*)old)[i]) return 0x35c;
+        for (uint32_t i = 0; i < bytes; i++) at[i] = ((const uint8_t*)now)[i];
+        return 0;
+    }
     const Nx2Range r = {nx2_base + rva, bytes, old ? 1u : 0u};
     uint32_t n = 0;
     if (old) for (uint32_t i = 0; i < bytes; i++) d[n++] = ((const uint8_t*)old)[i];

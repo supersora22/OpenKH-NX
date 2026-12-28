@@ -8,6 +8,12 @@
 #include <cstring>
 #include <unistd.h>
 
+// Methods that start from the contents of the game's file. The others replace it
+static bool changesOriginal(const std::string& method) {
+    for (const char* x : {"bbsarc", "kh1ardresource", "binarc", "bar", "kh2msg", "listpatch", "imz", "imgz"}) if (method == x) return true;
+    return false;
+}
+
 static const int64_t MaxPkg = 0xFFF00000;   // FAT32 limit
 
 // ---------------------------------------------------------------- library
@@ -20,6 +26,7 @@ void Library::prepareFolders() {
 }
 
 void Library::load() {
+    same_.clear();
     mods.clear();
     optional.clear();
     std::vector<Mod> found;
@@ -205,8 +212,7 @@ void Library::markApplied(bool package) {
     std::string s = signature() + (package ? "\npkg\n" : "\n-\n");
     writeFile(paths.applied(), s.data(), s.size());
 }
-bool Library::upToDate() const {
-    auto s = installState();
+bool Library::upToDate(InstallState s) const {
     auto l = readLines(paths.applied());
     if (s == InstallState::Incomplete) return false;
     if (l.size() < 2) return enabledCount() == 0 && s != InstallState::Ours;
@@ -286,7 +292,7 @@ std::string Library::describeBase() {
     for (auto pk : paths.g->packages) {
         auto l = locate(pk);
         // Not set aside yet: the next build will do it
-        if (!strcmp(pk, paths.g->first()) && installState() == InstallState::Foreign) l = {"x", "mod installed by hand"};
+        if (!strcmp(pk, paths.g->first()) && (!nx2 || l.first.empty()) && installState() == InstallState::Foreign) l = {"x", "mod installed by hand"};
         if (l.first.empty()) missing += (missing.empty() ? "" : ", ") + std::string(pk);
         else from.insert(T(l.second == Own ? "game" : l.second.c_str()));
     }
@@ -334,9 +340,12 @@ std::vector<Conflict> Library::conflicts() const {
     struct Owner { const Mod* mod; std::string source, shown; };
     std::map<std::string, Owner> live;      // "game file|part" -> who set it last
     std::map<std::pair<const Mod*, const Mod*>, std::vector<std::string>> hits;
-    auto sameData = [](const std::string& a, const std::string& b) {
+    auto sameData = [this](const std::string& a, const std::string& b) {
+        if (a.empty() || b.empty()) return false;
+        auto known = same_.find({a, b});            // the mods' files don't change until they are loaded again
+        if (known != same_.end()) return known->second;
         int64_t n = fileSize(a);
-        return !a.empty() && !b.empty() && n >= 0 && n == fileSize(b) && readFile(a) == readFile(b);
+        return same_[{a, b}] = n >= 0 && n == fileSize(b) && readFile(a) == readFile(b);
     };
     auto put = [&](const Mod* m, const std::string& key, const std::string& src, const std::string& shown) {
         auto it = live.find(key);
@@ -553,7 +562,7 @@ private:
             return true;
         }
         std::string src;
-        if (a.method == "bbsarc" || a.method == "kh1ardresource" || a.method == "binarc" || a.method == "bar" || a.method == "kh2msg" || a.method == "listpatch" || a.method == "imz" || a.method == "imgz") {
+        if (changesOriginal(a.method)) {
             if (!inGame(name)) {
                 // In KH2 mods repeat the file for every language and region, and no version has all of them
                 if (!a.multi.empty()) return false;
@@ -618,7 +627,7 @@ int32_t writeAsset(File& out, int64_t at, const std::string& name, Replacement& 
     if (changed) {
         now = readFile(r.original);
         if (now.size() > 0x7fffff00) throw Error(T("file too big"));
-        Bytes old = e ? a.original() : Bytes();
+        Bytes old = e && !a.small ? a.original() : Bytes();         // small: there are no HD assets to move
         std::vector<TextureSlot> table = bbs ? takeTextureTable(now) : std::vector<TextureSlot>();
         std::vector<int32_t> tex = bbs ? scanTextures(now) : std::vector<int32_t>();
         if (!table.empty()) {
@@ -767,11 +776,13 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
     catch (...) { if (adopted) restorePackage(); throw; }       // puts back the mod that was already there
     {
         std::string who;
+        std::set<std::string> whole;
+        for (auto* m : on) gameFiles(*m, false, &whole);
         for (auto* m : on) {
             bool lacks = false;
             for (auto& n : gameFiles(*m, false)) {
                 Md5 k = md5(n);
-                for (auto& q : base) if (auto* e = q->find(k)) { lacks |= !q->has(*e); break; }
+                for (auto& q : base) if (auto* e = q->find(k)) { lacks |= !q->has(*e, !nx2 || whole.count(n)); break; }
             }
             if (lacks) who += (who.empty() ? "" : ", ") + m->title;
         }
@@ -1011,10 +1022,11 @@ void Library::restorePackage() {
     }
 }
 
-std::vector<std::string> Library::gameFiles(const Mod& m, bool all) const {
+std::vector<std::string> Library::gameFiles(const Mod& m, bool all, std::set<std::string>* whole) const {
     std::vector<std::string> r;
+    auto need = [&](const std::string& n) { r.push_back(n); if (whole) whole->insert(n); };
     std::function<void(const AssetFile&)> inner = [&](const AssetFile& a) {
-        for (auto& s : a.source) { if (s.type == "internal") r.push_back(s.name); inner(s); }
+        for (auto& s : a.source) { if (s.type == "internal") need(s.name); inner(s); }
     };
     for (auto& a : m.assets) {
         if ((!a.game.empty() && a.game != paths.g->id) || a.platform == "ps2" || (!all && a.collectionOptional && !optionalOn(m, a.name))) continue;
@@ -1023,8 +1035,8 @@ std::vector<std::string> Library::gameFiles(const Mod& m, bool all) const {
         names.push_back(a.name);
         for (auto& n : names) {
             if (n.empty() || startsWith(n, "raw/")) continue;
-            if (!startsWith(n, "remastered/")) { r.push_back(n); continue; }
-            for (size_t p = n.rfind('/'); p != std::string::npos && p > 10; p = n.rfind('/', p - 1)) r.push_back(n.substr(11, p - 11));
+            if (!startsWith(n, "remastered/")) { if (changesOriginal(a.method)) need(n); else r.push_back(n); continue; }
+            for (size_t p = n.rfind('/'); p != std::string::npos && p > 10; p = n.rfind('/', p - 1)) need(n.substr(11, p - 11));
         }
     }
     return r;
@@ -1071,7 +1083,7 @@ int64_t Library::keptSize() const {
     for (size_t i = nx2 ? 0 : 1; i < paths.g->packages.size(); i++) {
         std::string d = paths.kept() + "/" + paths.g->packages[i];
         if (!nx2) n += std::max<int64_t>(0, fileSize(d + ".hed"));
-        for (auto& f : listDir(d)) n += std::max<int64_t>(0, fileSize(d + "/" + f.name));
+        n += folderSize(d);
     }
     return n;
 }
@@ -1125,8 +1137,10 @@ bool Library::gameUpdated() const {
 }
 
 int Library::askOriginals() {
-    std::set<Md5> want;
-    for (auto& m : mods) if (m.error.empty() && m.fits()) for (auto& n : gameFiles(m, true)) want.insert(md5(n));
+    std::set<std::string> names, whole;
+    for (auto& m : mods) if (m.error.empty() && m.fits()) for (auto& n : gameFiles(m, true, &whole)) names.insert(n);
+    std::set<Md5> want[2];                          // the whole file, or only its header
+    for (auto& n : names) want[!whole.count(n)].insert(md5(n));
     std::vector<Package> index;
     for (auto pk : paths.g->packages) {
         auto l = locate(pk);
@@ -1137,27 +1151,28 @@ int Library::askOriginals() {
     }
     const bool known = index.size() == paths.g->packages.size();
     Bytes b{'O', 'K', 'N', 'X', 'N', 'E', 'E', 'D', 0, 0, 0, 0, 0, 0, 0, 0};
-    uint32_t n = 0;
+    uint32_t n[2] = {0, 0};
     std::vector<std::set<std::string>> used(index.size());
-    for (auto& w : want) {
+    for (int light = 0; light < 2; light++) for (auto& w : want[light]) {
         if (known) {
             size_t i = 0;
             const HedEntry* e = nullptr;
             while (i < index.size() && !(e = index[i].find(w))) i++;
             if (!e) continue;                       // not in the game: there is nothing to copy
+            if (light && index[i].hasSmall(w)) continue;
             used[i].insert(hex(w) + ".bin");
             if (index[i].has(*e)) continue;
         }
-        if (n < 16384) { b.insert(b.end(), w.begin(), w.end()); n++; }      // what the module takes at once
+        if (n[0] + n[1] < 16384) { b.insert(b.end(), w.begin(), w.end()); n[light]++; }      // what the module takes at once
     }
     if (known) for (size_t i = 0; i < index.size(); i++)        // whatever no mod uses any more
         for (auto& f : listDir(paths.kept() + "/" + index[i].label)) if (!used[i].count(f.name)) remove((paths.kept() + "/" + index[i].label + "/" + f.name).c_str());
-    if (known && !n) { remove(paths.need().c_str()); return 0; }
-    memcpy(&b[8], &n, 4);
+    if (known && !n[0] && !n[1]) { remove(paths.need().c_str()); return 0; }
+    memcpy(&b[8], n, 8);
     mkdirs(paths.data());
     writeFile(paths.need(), b.data(), b.size());
     installModule();
-    return known ? (int)n : -1;
+    return known ? int(n[0] + n[1]) : -1;
 }
 
 void Library::extractBase(const Progress& cb) {

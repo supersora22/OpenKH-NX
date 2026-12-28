@@ -2,6 +2,7 @@
 // Author: supersora22
 #include <switch.h>
 #include <arpa/inet.h>
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <netdb.h>
@@ -61,6 +62,8 @@ static std::string mountGame(const Game& g, const std::string& log) {
 // TLS connection through the console's ssl service, which verifies the certificate and the name
 class SwitchTls : public Stream {
 public:
+    static std::atomic<bool>& refused() { static std::atomic<bool> r{false}; return r; }
+    static std::atomic<int>& current() { static std::atomic<int> f{-1}; return f; }     // the open socket
     explicit SwitchTls(const std::string& host) {
         ready();
         addrinfo hint{}, *list = nullptr;
@@ -70,6 +73,8 @@ public:
         for (auto* a = list; a && fd_ < 0; a = a->ai_next) {
             fd_ = socket(a->ai_family, SOCK_STREAM, 0);
             if (fd_ < 0) break;
+            current() = fd_;
+            if (refused()) { freeaddrinfo(list); end(); throw Error(T("Can't connect to ") + host); }
             timeval tv{20, 0};
             setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
             setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
@@ -114,7 +119,7 @@ private:
     SslConnection c_{};
     int fd_ = -1;
     bool open_ = false;
-    void end() { if (open_) sslConnectionClose(&c_); if (fd_ >= 0) close(fd_); open_ = false; fd_ = -1; }
+    void end() { if (open_) sslConnectionClose(&c_); current() = -1; if (fd_ >= 0) close(fd_); open_ = false; fd_ = -1; }
     static SslContext& ctx() { static SslContext c; return c; }
     static int& state() { static int s = 0; return s; }
     static void check(Result rc, const std::string& what) {
@@ -162,6 +167,11 @@ public:
         appletSetCpuBoostMode(on ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal);
     }
     std::unique_ptr<Stream> connect(const std::string& h) override { return std::make_unique<SwitchTls>(h); }
+    void refuse(bool on) override {
+        SwitchTls::refused() = on;
+        const int fd = SwitchTls::current();
+        if (on && fd >= 0) ::shutdown(fd, SHUT_RDWR);
+    }
     std::string keyboard(const std::string& title, const std::string& guide) override {
         SwkbdConfig k;
         char out[256] = {};

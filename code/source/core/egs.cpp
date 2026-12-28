@@ -59,7 +59,10 @@ Bytes packBlob(const Bytes& data, int32_t& comp) {
     return out;
 }
 
-Bytes Asset::original() const { return decodeBlob(rawOriginal, header.compressed, header.decompressed, EgsKey(header)); }
+Bytes Asset::original() const {
+    if (small) throw NeedGame(T("The game has to be read."));
+    return decodeBlob(rawOriginal, header.compressed, header.decompressed, EgsKey(header));
+}
 
 void Package::load(const std::string& hed) {
     Bytes h = readFile(hed);
@@ -95,6 +98,11 @@ void Package::openRest(const std::string& hed, const std::string& rest, int64_t 
 void Package::openKept(const std::string& hed, const std::string& dir) {
     load(hed);
     kept_ = dir; pkgPath = dir; pkgSize = 0; current_ = {};
+    small_.clear();
+    if (fileExists(dir + ".small")) {           // name and header of each one, 32 bytes
+        const Bytes b = readFile(dir + ".small");
+        for (size_t i = 0; i + 32 <= b.size(); i += 32) { Md5 n; AssetHeader h; memcpy(n.data(), &b[i], 16); memcpy(&h, &b[i + 16], 16); if (find(n) && !h.remastered) small_[n] = h; }
+    }
 }
 void Package::select(const Md5& name) {
     if (!partial() || (pkgSize && current_ == name)) return;
@@ -129,6 +137,7 @@ Asset Package::read(const HedEntry& e, bool withData) {
     Asset a;
     if (e.dataLength < 16) throw Error(T("Empty entry in ") + pkgPath);
     a.name = e.name;
+    if (partial() && small_.count(e.name) && !has(e)) { a.header = small_[e.name]; a.small = true; return a; }
     select(e.name);
     const int64_t start = partial() ? 0 : e.offset - base_;
     file().seek(start);
