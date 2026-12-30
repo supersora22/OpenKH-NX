@@ -122,8 +122,9 @@ std::vector<TaggedRepo> parseSearch(const std::string& json) {
     std::vector<TaggedRepo> r;
     readJson(json, [&](const std::vector<std::string>& path, const std::string& v) {
         if (path.size() < 3 || path[0] != "items") return;
-        if (path.size() == 3 && path[2] == "full_name") r.push_back({parseRepo(v), {}});
+        if (path.size() == 3 && path[2] == "full_name") r.push_back({parseRepo(v), {}, ""});
         else if (path.size() == 4 && path[2] == "topics" && !r.empty()) r.back().topics.push_back(v);
+        else if (path.size() == 3 && path[2] == "description" && !r.empty() && v != "null") r.back().about = v;
     });
     r.erase(std::remove_if(r.begin(), r.end(), [](auto& x) { return x.repo.empty(); }), r.end());
     return r;
@@ -149,8 +150,31 @@ int Github::addCatalog(const std::string& text) {
     return n;
 }
 
-std::vector<CatalogMod> Github::catalog(const Progress& cb) {
-    std::vector<CatalogMod> r;
+// Only letters and digits, in lower case and without accents
+static std::string plain(const std::string& s) {
+    static const char Latin[] = "aaaaaaaceeeeiiiidnooooo ouuuuypsaaaaaaaceeeeiiiidnooooo ouuuuypy";       // U+00C0 to U+00FF
+    std::string r;
+    for (size_t i = 0; i < s.size(); i++) {
+        const unsigned char c = s[i];
+        if (c == 0xC3 && i + 1 < s.size() && ((unsigned char)s[i + 1] & 0xC0) == 0x80) { const char l = Latin[(unsigned char)s[++i] & 63]; if (l != ' ') r += l; }
+        else if (c >= 'A' && c <= 'Z') r += (char)(c + 32);
+        else if (c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) r += (char)c;
+    }
+    return r;
+}
+bool matches(const std::string& text, const std::string& words) {
+    const std::string t = plain(text);
+    for (size_t i = 0; i < words.size();) {
+        size_t e = std::min(words.find(' ', i), words.size());
+        if (t.find(plain(words.substr(i, e - i))) == std::string::npos) return false;
+        i = e + 1;
+    }
+    return true;
+}
+bool matches(const CatalogMod& m, const std::string& words) { return matches(m.title + " " + m.repo + " " + m.author + " " + m.description, words); }
+
+Catalog Github::catalog(const Progress& cb) {
+    Catalog r;
     std::string file = lib.paths.catalogs();
     auto lines = readLines(file);
     // Lists that earlier versions added by themselves: mods are found by their topic now. The PC one is only removed as 0.3.0 left it
@@ -175,28 +199,48 @@ std::vector<CatalogMod> Github::catalog(const Progress& cb) {
         } catch (const std::exception& e) { last = l + ": " + e.what(); warnings.push_back(last); }
     }
     // The ones tagged on GitHub by their authors, as OpenKH does with openkh-mod. They go after the ones in the lists
-    const size_t listed = repos.size();
-    step(T("Searching GitHub"), 0.06f);
+    for (auto& x : repos) r.pending.push_back({x, "", true});
+    step(T("Searching GitHub"), 0.4f);
     try {
-        for (auto& t : parseSearch(httpText(net, "https://api.github.com/search/repositories?q=topic:" + topic + "+fork:true&sort=updated&per_page=100"))) {
-            auto is = [&](const std::string& x) { return same(repoPath(x), t.repo); };      // in a list it can have @branch
-            if (std::any_of(repos.begin(), repos.end(), is) || std::any_of(hidden.begin(), hidden.end(), is)) continue;
-            // The game topics are optional, and save reading the details of mods for other games
-            bool mine = false, other = false;
-            for (auto& g : t.topics) for (const char* k : {"bbs", "kh1", "kh2", "kh3d", "recom"}) if (g == k) (g == lib.paths.g->id ? mine : other) = true;
-            if (mine || !other) repos.push_back(t.repo);
+        const size_t Page = 100;            // the most GitHub gives at once, up to 1000 in total
+        for (int page = 1; page <= 10; page++) {
+            auto found = parseSearch(httpText(net, "https://api.github.com/search/repositories?q=topic:" + topic + "+fork:true&sort=updated&per_page=" + std::to_string(Page) + "&page=" + std::to_string(page)));
+            for (auto& t : found) {
+                auto is = [&](const std::string& x) { return same(repoPath(x), t.repo); };      // in a list it can have @branch
+                if (std::any_of(r.pending.begin(), r.pending.end(), [&](auto& x) { return is(x.repo); }) || std::any_of(hidden.begin(), hidden.end(), is)) continue;
+                // The game topics are optional, and save reading the details of mods for other games
+                bool mine = false, other = false;
+                for (auto& g : t.topics) for (const char* k : {"bbs", "kh1", "kh2", "kh3d", "recom"}) if (g == k) (g == lib.paths.g->id ? mine : other) = true;
+                if (mine || !other) r.pending.push_back({t.repo, t.about, false});
+            }
+            good++;
+            if (found.size() < Page) break;
+            step(T("Searching GitHub"), 0.4f + 0.06f * page);
         }
-        good++;
-    } catch (const std::exception& e) { last = std::string(T("GitHub search: ")) + e.what(); warnings.push_back(last); }
+    } catch (const Cancelled&) { throw; }
+    catch (const std::exception& e) { last = std::string(T("GitHub search: ")) + e.what(); warnings.push_back(last); }
     if (!good && !last.empty()) throw Error(last);
-    for (size_t i = 0; i < repos.size(); i++) {
-        step(repos[i], 0.1f + 0.9f * i / repos.size());
+    return r;
+}
+
+void Github::readMore(Catalog& c, const std::string& words, const Progress& cb) {
+    std::vector<Catalog::Pending> lost;     // the connection failed with them
+    auto giveBack = [&] { c.pending.insert(c.pending.begin(), lost.begin(), lost.end()); lost.clear(); };
+    auto like = [&](const Catalog::Pending& p) { return matches(p.repo + " " + p.about, words); };
+    // When nothing looks like it any more, the rest are read: the title in mod.yml can be different
+    const bool alike = !words.empty() && std::any_of(c.pending.begin(), c.pending.end(), like);
+    for (int got = 0; got < Batch;) {
+        auto next = alike ? std::find_if(c.pending.begin(), c.pending.end(), like) : c.pending.begin();
+        if (next == c.pending.end()) break;
+        if (!cb(next->repo, (float)got / Batch)) { giveBack(); throw Cancelled(); }
+        const Catalog::Pending p = *next;
+        c.pending.erase(next);
         CatalogMod m;
-        m.repo = m.title = repos[i];
-        bool ok = i < listed;           // tagged ones, only if they have a mod.yml for this game
+        m.repo = m.title = p.repo;
+        bool ok = p.listed;             // tagged ones, only if they have a mod.yml for this game
         try {
             std::string y;
-            if (i >= listed) {
+            if (!p.listed) {
                 // The Switch branch comes first. The main one is only used if GitHub answers that it doesn't exist
                 try { y = httpText(net, rawUrl(m.repo + "@" + branch, "mod.yml")); m.repo += "@" + branch; }
                 catch (const HttpError& e) { if (e.status != 404) throw; }
@@ -209,11 +253,19 @@ std::vector<CatalogMod> Github::catalog(const Progress& cb) {
                 m.title = t.title; m.author = t.author; m.description = t.description;
                 for (auto& a : t.assets) m.scripts |= isScript(a.name);
             }
-        } catch (const std::exception&) {}      // no details: the repository name is shown
+            lost.clear();
+        } catch (const HttpError&) { lost.clear(); }        // no details: the repository name is shown
+        catch (const std::exception&) {
+            lost.push_back(p);
+            if (lost.size() == 2) { giveBack(); throw; }    // no connection: don't wait for all of them
+            if (!p.listed) continue;
+            lost.clear();
+        }
         for (auto& x : lib.mods) m.installed |= same(x.repo, m.repo);
-        if (ok) r.push_back(m);
+        if (!ok) continue;
+        c.mods.push_back(m);
+        got++;
     }
-    return r;
 }
 
 std::string Github::headCommit(const std::string& repo) {

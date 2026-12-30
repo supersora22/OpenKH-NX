@@ -53,7 +53,12 @@ private:
     void openFiles(); void enterDir(const std::string& d, const std::string& select); void extractSelected(); void drawFiles();
 
     // GitHub
-    std::vector<CatalogMod> catalog; int catSel = 0;
+    Catalog catalog; int catSel = 0;
+    std::string search; std::vector<int> found;     // what is searched, and which mods of the catalogue are shown
+    static const int CatRows = 4;                   // rows before the mods; while searching only the first one is left
+    int catFirst() const { return search.empty() ? CatRows : 1; }
+    int catCount() const { return catFirst() + (int)found.size() + !catalog.pending.empty(); }     // the last one is "Load more"
+    void filter(); void readMore(); void askSearch(); void searchMods(const std::string& words);
     void openCatalog(); void installRepo(std::string repo); void askEarly(std::vector<std::string>& l); void installZips(); void drawCatalog();
 
     // Updates: looked for when the app opens, and from the Mods tab

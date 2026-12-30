@@ -8,7 +8,8 @@ struct YamlDoc {
     yaml_parser_t p; yaml_document_t d; bool ok = false;
     YamlDoc(const Bytes& b, const std::string& name) {
         if (!yaml_parser_initialize(&p)) throw Error(T("Out of memory"));
-        yaml_parser_set_input_string(&p, b.data(), b.size());
+        // An empty file has no pointer, and libyaml closes the whole app if it gets a null one
+        yaml_parser_set_input_string(&p, b.empty() ? (const yaml_char_t*)"" : b.data(), b.size());
         ok = yaml_parser_load(&p, &d);
         if (!ok) {
             std::string e = fmt(T("malformed %s, line %d: %s"), name.c_str(), (int)p.problem_mark.line + 1, p.problem ? p.problem : "error");

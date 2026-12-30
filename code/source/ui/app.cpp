@@ -120,7 +120,7 @@ static const std::vector<const Game*>& shownGames();
 void App::useGame(const Game& g) {
     run(T("Opening ") + std::string(g.title), [&](const Progress& cb) {
         cb("", 0);
-        game.reset(); nodes.clear(); catalog.clear(); profs.clear(); preview = Image();
+        game.reset(); nodes.clear(); catalog = Catalog(); found.clear(); search.clear(); profs.clear(); preview = Image();
         sel = top = catSel = profSel = 0;
         lib.paths.g = &g;
         host.openGame(lib.paths);
@@ -420,15 +420,19 @@ bool App::frame(uint32_t b) {
         profileInput(b);
         break;
     case Screen::Catalog:
-        step(catSel, catalog.size() + 3);
+        step(catSel, catCount());
         if (b & BtnA) {
-            if (catSel == 0) {
+            const int mod = catSel - catFirst();
+            if (catSel == 0) askSearch();
+            else if (mod >= (int)found.size()) readMore();
+            else if (mod >= 0) installRepo(catalog.mods[found[mod]].repo);
+            else if (catSel == 1) {
                 std::string t = host.keyboard(T("GitHub repository"), T("user/repository or user/repository@branch"));
                 if (trim(t).empty()) break;
                 std::string p = parseRepo(t);
                 if (p.empty()) { message(T("Not a GitHub repository"), {T("Write it as user/repository, or user/repository@branch for a specific branch.")}, true); }
                 else installRepo(p);
-            } else if (catSel == 1) {
+            } else if (catSel == 2) {
                 std::string t = host.keyboard(T("Mod catalogue"), T("user/repository with downloadable-mods.json"));
                 if (trim(t).empty()) break;
                 bool ok = false;
@@ -438,10 +442,11 @@ bool App::frame(uint32_t b) {
                     g.addCatalog(t);
                     ok = true;
                 });
-                if (ok) { catalog.clear(); openCatalog(); }
-            } else if (catSel == 2) installZips();
-            else installRepo(catalog[catSel - 3].repo);
-        } else if (b & BtnY) { catalog.clear(); openCatalog(); }
+                if (ok) { catalog = Catalog(); openCatalog(); }
+            } else installZips();
+        } else if (b & BtnX) askSearch();
+        else if (b & BtnY) { catalog = Catalog(); openCatalog(); }
+        else if ((b & BtnB) && !search.empty()) searchMods("");
         else if (b & BtnB) show(Screen::List);
         break;
     case Screen::Options: {
@@ -781,13 +786,43 @@ void App::openCatalog() {
         std::vector<std::string> w;
         run(T("Reading the catalogues"), [&](const Progress& cb) {
             Github g(lib, net());
-            catalog = g.catalog(cb);
+            try {
+                catalog = g.catalog([&](const std::string& t, float v) { return cb(t, 0.2f * v); });
+                g.readMore(catalog, search, [&](const std::string& t, float v) { return cb(t, 0.2f + 0.8f * v); });
+            } catch (...) { filter(); throw; }
             w = g.warnings;
         });
         // Even if the catalogue fails, a repository can be typed by hand
         if (screen != Screen::Message && !w.empty()) message(T("Some catalogue couldn't be read"), w);
     }
-    catSel = std::min(catSel, (int)catalog.size() + 2);
+    filter();
+}
+
+// Which mods are shown
+void App::filter() {
+    found.clear();
+    for (int i = 0; i < (int)catalog.mods.size(); i++) if (matches(catalog.mods[i], search)) found.push_back(i);
+    catSel = std::clamp(catSel, 0, catCount() - 1);
+}
+
+void App::readMore() {
+    run(T("Reading the catalogues"), [&](const Progress& cb) { Github(lib, net()).readMore(catalog, search, cb); });
+    filter();       // the first new one is where "Load more" was
+}
+
+void App::askSearch() {
+    std::string t = trim(host.keyboard(T("Search mods"), T("Title, author or repository")));
+    if (!t.empty()) searchMods(t);
+}
+
+void App::searchMods(const std::string& words) {
+    search = words;
+    catSel = 0;
+    dirty = true;
+    // The ones that haven't been read yet and look like it
+    if (!words.empty() && std::any_of(catalog.pending.begin(), catalog.pending.end(), [&](auto& p) { return matches(p.repo + " " + p.about, words); })) readMore();
+    filter();
+    if (!words.empty() && !found.empty()) catSel = 1;
 }
 
 // Switch 2: asks for the originals as soon as there is a new mod, so that the next time the game is opened it copies them
@@ -812,7 +847,7 @@ void App::installRepo(std::string repo) {       // a copy: installing reloads th
         for (auto& m : lib.sources()) if (toLower(m.repo) == toLower(repo)) heads[toLower(repo)] = m.commit;
         if (!g.summary.empty()) l.push_back(g.summary);
         for (auto& w : g.warnings) l.push_back(T("It was downloaded whole because the changes alone couldn't be downloaded: ") + w);
-        for (auto& c : catalog) if (toLower(c.repo) == toLower(repo)) c.installed = true;
+        for (auto& c : catalog.mods) if (toLower(c.repo) == toLower(repo)) c.installed = true;
         askEarly(l);
         message(had ? T("Mod updated") : T("Mod installed"), l);
     });
@@ -830,17 +865,21 @@ void App::installZips() {
 
 void App::drawCatalog() {
     header(2);
-    const int vis = Rows, h = RowH, n = catalog.size() + 3;
+    const int vis = Rows, h = RowH, n = catCount(), start = catFirst(), end = start + (int)found.size();
     int first = std::clamp(catSel - vis / 2, 0, std::max(0, n - vis));
     for (int i = first; i < std::min(n, first + vis); i++) {
         Rect r{30, ListTop + (i - first) * h, 1200, h - 8};
         row(r, i == catSel);
         std::string t, d; int right = 1196;
-        if (i == 0) { t = T("Type user/repository"); d = T("To install any public mod from GitHub. Also takes user/repository@branch"); }
-        else if (i == 1) { t = T("Add a catalogue"); d = catalog.empty() ? T("You don't have any yet. The mods in your list will show up here") : T("Another list of mods published on GitHub"); }
-        else if (i == 2) { t = T("Install mods from .zip"); d = here(T("Reads /switch/openkh-nx/install/ (.zip or each game's .pcpatch)")); }
+        const bool mod = i >= start && i < end;
+        if (i == 0 && search.empty()) { t = T("Search mods"); d = T("By title, author or repository"); }
+        else if (i == 0) { t = T("Search: ") + search; d = found.empty() ? T("No mod matches. A: search for something else. B: see them all") : fmt(T("Results: %d. A: search for something else. B: see them all"), (int)found.size()); }
+        else if (i >= end) { t = T("Load more"); d = fmt(search.empty() ? T("%d repositories left") : T("Looks in the %d repositories left"), (int)catalog.pending.size()); }
+        else if (!mod && i == 1) { t = T("Type user/repository"); d = T("To install any public mod from GitHub. Also takes user/repository@branch"); }
+        else if (!mod && i == 2) { t = T("Add a catalogue"); d = catalog.empty() ? T("You don't have any yet. The mods in your list will show up here") : T("Another list of mods published on GitHub"); }
+        else if (!mod) { t = T("Install mods from .zip"); d = here(T("Reads /switch/openkh-nx/install/ (.zip or each game's .pcpatch)")); }
         else {
-            auto& c = catalog[i - 3];
+            auto& c = catalog.mods[found[i - start]];
             t = c.title;
             d = c.repo + (c.description.empty() ? "" : " · " + c.description);
             for (auto& ch : d) if (ch == '\n') ch = ' ';
@@ -848,16 +887,16 @@ void App::drawCatalog() {
             std::string s = update ? T("New version") : c.installed ? T("Installed") : c.scripts ? T("Has PC scripts") : "";
             if (!s.empty()) { int w = canvas.measure(s, 20); canvas.text(right - w, r.y + 11, 20, i == catSel ? Text : c.installed && !update ? Good : Gold, s); right -= w + 16; }
         }
-        if (i > 2 && i != catSel) giftIcon(r.x + 40, r.y + r.h / 2 + 1);
-        const int L = i > 2 ? 100 : 78;
-        line(L, r.y + 8, 25, i < 3 && i != catSel ? Gold : Text, t, right - L, screen == Screen::Catalog && i == catSel);
+        if (mod && i != catSel) giftIcon(r.x + 40, r.y + r.h / 2 + 1);
+        const int L = mod ? 100 : 78;
+        line(L, r.y + 8, 25, !mod && i != catSel ? Gold : Text, t, right - L, screen == Screen::Catalog && i == catSel);
         line(L, r.y + 40, 20, i == catSel ? Soft : Muted, d, 1194 - L, screen == Screen::Catalog && i == catSel);
     }
     if (n > vis) {
         scrollbar(1242, ListTop, vis * h - 8, first, vis, n);
     }
-    bool mod = catSel > 2;
-    hints({{"A", mod ? (catalog[catSel - 3].installed ? T("Update") : T("Download")) : T("Choose")}, {"Y", T("Reload")}, {"B", T("Back")}});
+    const bool mod = catSel >= start && catSel < end;
+    hints({{"A", mod ? (catalog.mods[found[catSel - start]].installed ? T("Update") : T("Download")) : T("Choose")}, {"X", T("Search")}, {"Y", T("Reload")}, {"B", search.empty() ? T("Back") : T("See all")}});
 }
 
 // ---------------------------------------------------------------- tabs and profiles

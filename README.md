@@ -1,4 +1,4 @@
-# OpenKH-NX 0.9.5
+# OpenKH-NX 0.9.6
 
 By **supersora22**.
 
@@ -17,7 +17,7 @@ It reads the same `mod.yml` files as the PC Mod Manager and builds the mods on t
    The first time it asks "Read the collection's files?". If you accept, close everything and open it again the same way.
 3. Choose the game with the D-pad (left or right). The three games are always shown at the top.
 4. Get some mods, in any of these ways:
-   - In the Download tab (`ZL`/`ZR`), straight from GitHub.
+   - In the Download tab (`ZL`/`ZR`), straight from GitHub. Press `X` to search.
    - Copy them to `/switch/openkh-nx/install/` as `.zip`, `.bbspcpatch`, `.kh1pcpatch` or `.kh2pcpatch`, then use Download > Install mods from .zip.
    - Copy them already unzipped to `/switch/openkh-nx/mods/bbs/<mod>/`, `mods/kh1/<mod>/` or `mods/kh2/<mod>/`.
 5. Turn mods on with `A`, sort them with `L`/`R` and press `+` to build.
