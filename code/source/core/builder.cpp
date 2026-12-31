@@ -27,7 +27,7 @@ void Library::prepareFolders() {
 }
 
 void Library::load() {
-    same_.clear();
+    loads_++;
     mods.clear();
     optional.clear();
     std::vector<Mod> found;
@@ -212,6 +212,7 @@ std::string Library::signature() const {
     return hex(md5(s));
 }
 void Library::markApplied(bool package) {
+    if (nx2) remove((paths.data() + "/module.txt").c_str());       // from here on, if there is one, it is from after applying
     std::string s = signature() + (package ? "\npkg\n" : "\n-\n");
     writeFile(paths.applied(), s.data(), s.size());
 }
@@ -339,16 +340,22 @@ static std::string hdKey(const std::string& n) {
     return e == ".png" || e == ".dds" ? l.substr(0, l.size() - 4) : l;
 }
 
-std::vector<Conflict> Library::conflicts() const {
+std::vector<Conflict> Library::conflicts(const std::function<bool()>& go) const {
     struct Owner { const Mod* mod; std::string source, shown; };
     std::map<std::string, Owner> live;      // "game file|part" -> who set it last
     std::map<std::pair<const Mod*, const Mod*>, std::vector<std::string>> hits;
-    auto sameData = [this](const std::string& a, const std::string& b) {
+    auto sameData = [&](const std::string& a, const std::string& b) {
         if (a.empty() || b.empty()) return false;
-        auto known = same_.find({a, b});            // the mods' files don't change until they are loaded again
-        if (known != same_.end()) return known->second;
-        int64_t n = fileSize(a);
-        return same_[{a, b}] = n >= 0 && n == fileSize(b) && readFile(a) == readFile(b);
+        auto known = same_.find({a, b});
+        if (known != same_.end() && known->second.load == loads_) return known->second.same;
+        int64_t da = 0, db = 0;
+        const int64_t n = fileSize(a, &da);
+        if (n < 0 || n != fileSize(b, &db)) return false;
+        if (known != same_.end() && known->second.size == n && known->second.dateA == da && known->second.dateB == db) { known->second.load = loads_; return known->second.same; }
+        if (go && !go()) throw Cancelled();
+        const bool r = equalFiles(a, b);
+        same_[{a, b}] = {n, da, db, r, loads_};
+        return r;
     };
     auto put = [&](const Mod* m, const std::string& key, const std::string& src, const std::string& shown) {
         auto it = live.find(key);
@@ -744,17 +751,25 @@ int32_t writeAsset(File& out, int64_t at, const std::string& name, Replacement& 
 }
 }
 
+// Checked before touching anything: with the game open the old package can't be replaced, and it would be left without mods
+static void needClosed(const Library& l) {
+    if (l.gameOpen() == Library::GameOpen::Packages) throw Error(T("The game is open or suspended, and it doesn't let its mods be changed. Close it completely from the HOME menu (X on its icon) and try again. Nothing was changed."));
+}
+
 BuildResult Library::build(const Progress& cb, bool fromScratch) {
     BuildResult res;
     auto step = [&](const std::string& s, float v) { if (!cb(s, v)) throw Cancelled(); };
     step(T("Getting ready..."), 0);
+    needClosed(*this);
     save();
     mkdirs(paths.contents);
     const bool adopted = installState() == InstallState::Foreign;
     adoptForeign();
 
+    if (waitingGame()) throw NeedGame(T("The originals your mods use aren't on the card yet."));       // known without looking at every file
+    step(T("Comparing the mods..."), 0.01f);
     std::string clash;
-    for (auto& c : conflicts()) {
+    for (auto& c : conflicts([&] { return cb(T("Comparing the mods..."), 0.01f); })) {
         res.warnings.push_back(fmt(T("%s and %s change the same thing in %d file(s): %s is used"), titleOf(c.winner).c_str(), titleOf(c.loser).c_str(), (int)c.files.size(), titleOf(c.winner).c_str()));
         clash += T("\nConflict: winner ") + titleOf(c.winner) + T(", loser ") + titleOf(c.loser) + "\n";
         for (auto& f : c.files) clash += "  " + f + "\n";
@@ -920,6 +935,7 @@ BuildResult Library::build(const Progress& cb, bool fromScratch) {
 }
 
 void Library::restore() {
+    needClosed(*this);
     BuildResult r;
     restorePackage();
     deploy({}, r, [](const std::string&, float) { return true; });
@@ -1124,6 +1140,55 @@ void Library::installModule() {
     }
     mkdirs(paths.modules());
     replaceChecked(p, now);
+}
+
+void Library::updateModule() {
+    const std::string p = paths.modules() + "/subsdk9";
+    if (!nx2 || paths.sd.empty() || !fileExists(p)) return;
+    Bytes b = readFile(p);
+    if (std::search(b.begin(), b.end(), ModuleMark, ModuleMark + sizeof ModuleMark - 1) != b.end()) installModule();
+}
+
+Library::GameOpen Library::gameOpen() const {
+    if (!nx2) return GameOpen::No;
+    auto busy = [](const std::string& p) {      // the console doesn't open for writing what another program has open
+        if (!fileExists(p)) return false;
+        FILE* f = fopen(p.c_str(), "r+b");
+        if (f) fclose(f);
+        return !f;
+    };
+    return busy(paths.firstPkg()) ? GameOpen::Packages : busy(paths.data() + "/module.txt") ? GameOpen::Yes : GameOpen::No;
+}
+
+bool Library::waitingGame() const {
+    if (!nx2 || !fileExists(paths.need())) return false;
+    const Bytes b = readFile(paths.need());
+    std::set<Md5> asked;
+    for (size_t i = 16; i + 16 <= b.size(); i += 16) { Md5 n; memcpy(n.data(), &b[i], 16); asked.insert(n); }
+    std::vector<Package> index;                     // some may have been copied already
+    for (auto pk : paths.g->packages) {
+        auto l = locate(pk);
+        if (l.first.empty()) return true;
+        index.emplace_back();
+        index.back().openKept(l.first + ".hed", l.first);
+    }
+    std::set<std::string> whole;
+    std::vector<std::string> names;
+    for (auto& m : mods) if (m.enabled && m.error.empty() && m.fits()) for (auto& n : gameFiles(m, false, &whole)) names.push_back(n);
+    for (auto& n : names) {
+        const Md5 k = md5(n);
+        if (!asked.count(k)) continue;
+        for (auto& q : index) if (auto* e = q.find(k)) { if (!q.has(*e, whole.count(n))) return true; break; }
+    }
+    return false;
+}
+
+Library::Started Library::lastStart(std::vector<std::string>* lines) const {
+    auto all = readLines(paths.data() + "/module.txt");
+    Started r = all.empty() ? Started::None : Started::Off;
+    for (auto& l : all) if (l == "mods on" || startsWith(l, "from the card: ")) r = Started::On;
+    if (lines) *lines = all;
+    return r;
 }
 
 void Library::dropOriginals() { for (auto pk : paths.g->packages) removeTree(paths.kept() + "/" + pk); }

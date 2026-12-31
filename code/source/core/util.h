@@ -55,7 +55,8 @@ private:
 
 bool fileExists(const std::string& p);
 bool dirExists(const std::string& p);
-int64_t fileSize(const std::string& p);        // -1 if it doesn't exist
+int64_t fileSize(const std::string& p, int64_t* date = nullptr);      // -1 if it isn't a file
+bool equalFiles(const std::string& a, const std::string& b);
 int64_t folderSize(const std::string& path);     // of the files in it, without asking for each one
 Bytes readFile(const std::string& p);
 void writeFile(const std::string& p, const void* data, size_t n);

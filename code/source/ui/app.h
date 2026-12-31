@@ -27,17 +27,18 @@ class App {
 public:
     App(Host& h, Paths p);
     ~App() { stopCheck(); }
-    bool frame(uint32_t pressed);           // false = exit
+    bool frame(uint32_t pressed) { return guarded(pressed); }           // false = exit
     Canvas canvas{1280, 720};
     void start();                           // after loading the fonts
 private:
+    bool guarded(uint32_t pressed); bool step(uint32_t pressed);
     enum class Screen { List, Menu, Confirm, Message, Options, Files, Catalog, Profiles, Settings };
     Host& host;
     Library lib;
     Screen screen = Screen::List, home = Screen::List;      // what is shown, and the tab it belongs to
     void show(Screen tab) { home = screen = tab; dirty = true; }
     int sel = 0, top = 0, menuSel = 0, optSel = 0, scroll = 0;
-    bool dirty = true, quit = false, upToDate = false;
+    bool dirty = true, quit = false, upToDate = false, waiting = false;     // waiting: the game has to be opened once
     std::string baseText, baseError;
     int kept = -1;                              // Switch 2: MB of originals on the card; -1 = not looked at yet
     InstallState state = InstallState::None;
@@ -120,7 +121,7 @@ private:
     void ask(const std::string& t, const std::string& s, std::function<void()> yes, bool danger = false);
     void message(const std::string& t, const std::vector<std::string>& l, bool bad = false);
     void run(const std::string& title, const std::function<void(const Progress&)>& job);
-    void build(bool scratch);
+    void apply(); void build(bool scratch);
     void move(int d);
     struct MenuItem { std::string title, text; std::function<void()> go; };
     std::vector<MenuItem> modItems(), settingItems();       // the selected mod's menu, and the Settings tab

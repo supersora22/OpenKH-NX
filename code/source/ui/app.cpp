@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace {
 const Color Line{78, 78, 88}, Text{244, 242, 236}, Muted{182, 182, 192}, Soft{232, 232, 240}, Navy{8, 22, 74},
@@ -22,7 +23,7 @@ void App::start() {
     host.busy(true);
     backdrop(); host.present(canvas);       // something to see while the card is read
     host.openGame(lib.paths);
-    try { lib.prepareFolders(); refresh(); }
+    try { lib.prepareFolders(); refresh(); try { lib.updateModule(); } catch (const std::exception&) {} }      // the next time it is applied it says what is wrong
     catch (const std::exception& e) { host.busy(false); message(T("The SD card can't be used"), {e.what()}, true); startCheck = false; return; }
     host.busy(false);
     if (state == InstallState::Incomplete)
@@ -143,9 +144,10 @@ std::string App::here(std::string t) const {
 void App::waitGame() {
     std::vector<std::string> l;
     if (const std::string e = lib.moduleError(); !e.empty()) { l.push_back(T("The last time, the game couldn't copy them. Check that the SD card has free space. The error was: ") + e); l.push_back(""); }
-    l.push_back(fmt(T("Your mods change files of %s that aren't on the SD card yet. The game itself copies them, only once:"), lib.paths.g->title));
+    l.push_back(fmt(T("Your mods change files of %s that aren't on the SD card yet. The game itself copies them when it starts. It is only needed when you add a mod that changes new files:"), lib.paths.g->title));
     l.push_back("");
-    l.push_back(T("1. Leave the app and start the game normally, without holding R."));
+    if (lib.gameOpen() != Library::GameOpen::No) l.push_back(T("1. The game is open now, and that way it doesn't copy anything: close it completely from the HOME menu (X on its icon) and start it again."));
+    else l.push_back(T("1. Leave the app and start the game normally, without holding R."));
     l.push_back(T("2. Wait for the title screen. It can stay black while it copies: don't close it."));
     l.push_back(T("3. Close the game, open this app again and press +."));
     message(T("Open the game once"), l);
@@ -233,7 +235,8 @@ void App::build(bool scratch) {
         if (!r.mods) l.push_back(T("No mods are on: the game is left without mods from this app."));
         else l.push_back(fmt(T("Mods applied: %d. Files changed: %d. New: %d. HD assets: %d."), r.mods, r.replaced, r.added, r.hd));
         if (r.loose) l.push_back(fmt(T("Loose files installed: %d."), r.loose));
-        l.push_back(T("Leave the app and start the game normally, without holding R."));
+        if (lib.gameOpen() != Library::GameOpen::No) l.push_back(T("The game is open now: close it completely from the HOME menu (X on its icon) before starting it again. The mods are only loaded when it starts."));
+        else l.push_back(T("Leave the app and start the game normally, without holding R."));
         if (!r.warnings.empty()) { l.push_back(""); l.push_back(fmt(T("Warnings (%d), saved in log.txt:"), (int)r.warnings.size())); for (auto& w : r.warnings) l.push_back("• " + w); }
         message(r.warnings.empty() ? T("Done") : T("Done, with warnings"), l);
     });
@@ -255,10 +258,18 @@ std::vector<const AssetFile*> App::optionalAssets() {
     return r;
 }
 
+void App::apply() {
+    if (!nx2 && !baseError.empty()) noGame();       // on Switch 2 building says it if there is something missing
+    else if (state == InstallState::Foreign)
+        ask(T("There's already a mod installed by hand"), fmt(T("You have your own %s in atmosphere. I'll keep it in the app's previous folder and put your mods on top, without losing the one you use."), lib.paths.g->first()), [this] { build(false); });
+    else build(false);
+}
+
 // What has to do with the selected mod
 std::vector<App::MenuItem> App::modItems() {
     std::vector<MenuItem> v;
     const bool any = !lib.mods.empty(), git = any && !lib.mods[sel].repo.empty();
+    if (any) v.push_back({T("Apply the mods"), upToDate ? T("They are already applied. The same as +") : T("Puts the ones that are on into the game. The same as +"), [this] { apply(); }});
     if (any) v.push_back({T("Update the selected mod"), !git ? T("It wasn't installed from GitHub") : (newer(lib.mods[sel]) ? std::string(T("New version")) + ": " : std::string()) + lib.mods[sel].title, [this, git] {
         if (git) installRepo(lib.mods[sel].repo); else screen = Screen::Menu;
     }});
@@ -281,6 +292,20 @@ std::vector<App::MenuItem> App::settingItems() {
             run(T("Restoring"), [&](const Progress&) { lib.restore(); message(T("Done"), {T("This app's mods have been removed.")}); });
         }, true);
     }});
+    if (nx2 && (state == InstallState::Ours || lib.lastStart() != Library::Started::None)) {
+        const auto s = lib.lastStart();
+        v.push_back({T("Did the game load the mods?"), s == Library::Started::On ? T("Yes, the last time it was opened") : s == Library::Started::Off ? T("No. A: see why") : T("It hasn't been opened since you applied them"), [this] {
+            std::vector<std::string> log, l;
+            const auto s = lib.lastStart(&log);
+            if (s == Library::Started::On) l.push_back(T("Yes. If you don't notice them, look at log.txt: it says what each mod changed."));
+            else if (s == Library::Started::Off) l.push_back(T("No. Close the game completely, apply the mods again and open it. If it goes on like this, send what is below to the author of the app."));
+            else { l.push_back(T("The game hasn't left any note since you applied the mods. If you have opened it:"));
+                l.push_back(T("• It was suspended: close it completely from the HOME menu (X on its icon) and open it again."));
+                l.push_back(T("• Or kaiHEN wasn't running: turn it on after starting the console, and open the game again.")); }
+            if (!log.empty()) { l.push_back(""); l.push_back("module.txt:"); for (auto& x : log) l.push_back(x); }
+            message(T("Did the game load the mods?"), l, s == Library::Started::Off);
+        }});
+    }
     if (!nx2) {
     v.push_back({T("Extract game files"), T("Only for making mods. Not needed to use them"), [this] { openFiles(); }});
     v.push_back({lib.keepOriginals() ? T("Keep the originals: Yes") : T("Keep the originals: No"),
@@ -329,7 +354,18 @@ std::vector<App::MenuItem> App::settingItems() {
     return v;
 }
 
-bool App::frame(uint32_t b) {
+// An error that nobody expected is shown instead of closing the app
+bool App::guarded(uint32_t b) {
+    try { return step(b); }
+    catch (const std::exception& e) {
+        host.busy(false);
+        compare = false;
+        message(T("It couldn't be completed"), {e.what()}, true);
+        return true;
+    }
+}
+
+bool App::step(uint32_t b) {
     int before = sel;
     if (b) { dirty = true; lastInput = host.seconds(); }
     if (compare && !b && shown) findClashes();
@@ -369,12 +405,7 @@ bool App::frame(uint32_t b) {
         if (b & BtnX) { showClashes(); break; }
         if ((b & BtnY) && !optionalAssets().empty()) { screen = Screen::Options; optSel = 0; }
         if (b & BtnMinus) { screen = Screen::Menu; menuSel = 0; }
-        if (b & BtnPlus) {
-            if (!nx2 && !baseError.empty()) noGame();       // on Switch 2 building says it if there is something missing
-            else if (state == InstallState::Foreign)
-                ask(T("There's already a mod installed by hand"), fmt(T("You have your own %s in atmosphere. I'll keep it in the app's previous folder and put your mods on top, without losing the one you use."), lib.paths.g->first()), [this] { build(false); });
-            else build(false);
-        }
+        if (b & BtnPlus) apply();
         if (b & BtnB) quit = true;
         break;
     case Screen::Menu: {
@@ -908,6 +939,7 @@ void App::header(int tab) {
     std::string s; Color bg = Good;
     if (!baseError.empty() && !(nx2 && lib.mods.empty())) { s = nx2 ? T("Open the game once") : T("To apply, open with R"); bg = Gold; }
     else if (state == InstallState::Incomplete) { s = T("Incomplete build"); bg = Bad; }
+    else if (waiting) { s = T("Open the game once"); bg = Gold; }
     else if (!upToDate) { s = T("Changes not applied"); bg = Gold; }
     else if (state == InstallState::Foreign) { s = T("Mod installed by hand"); bg = Muted; }
     else if (!lib.enabledCount()) { s = T("Original game"); bg = Muted; }
@@ -1058,19 +1090,24 @@ void App::drawSettings() {
 
 void App::changed() {
     upToDate = lib.upToDate(state);
+    try { waiting = !upToDate && lib.waitingGame(); } catch (const std::exception&) { waiting = false; }
     clashes.clear();
     compare = true;                 // it can take a while: first the list is shown
 }
 
 void App::findClashes() {
+    // A bit in each frame, so that the app doesn't freeze while many files are compared
+    const double until = host.seconds() + 0.1;
+    bool any = false;           // at least one each time, or a slow card would never let it finish
+    try { clashes = lib.conflicts([&] { return !std::exchange(any, true) || host.seconds() < until; }); }
+    catch (const Cancelled&) { return; }
     compare = false;
-    clashes = lib.conflicts();
     dirty = true;
 }
 
 void App::showClashes() {
     if (lib.mods.empty()) return;
-    if (compare) findClashes();
+    if (compare) { message(T("Conflicts of ") + lib.mods[sel].title, {T("The mods are still being compared. Try again in a few seconds.")}); return; }
     const std::string& id = lib.mods[sel].id;
     std::vector<std::string> l;
     for (auto& c : clashes) {

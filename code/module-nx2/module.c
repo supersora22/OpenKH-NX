@@ -55,7 +55,7 @@ static Service ro, sd, report;
 static s64 reportSize;
 static char where[0x301];
 
-static Result openCard(void) {
+static Result tryCard(void) {
     if (!smInit || !smFini || !smGet) return MAKERESULT(Module_Libnx, LibnxError_NotFound);
     Handle h = INVALID_HANDLE;
     Result rc = smInit();
@@ -80,6 +80,17 @@ static Result openCard(void) {
     rc = serviceDispatch(&s, 18, .out_num_objects = 1, .out_objects = &sd);         // OpenSdCardFileSystem
     serviceClose(&s);
     return rc;
+}
+static bool card;
+// It can fail while the console is still busy starting the game, so it is tried several times. Waits up to `times` * 25 ms
+static bool openCard(int times) {
+    for (int i = 0; i < times && !card; i++) {
+        if (i) svcSleepThread(25000000);
+        memset(&ro, 0, sizeof ro); memset(&sd, 0, sizeof sd);
+        card = R_SUCCEEDED(tryCard());
+        if (!card) { serviceClose(&sd); serviceClose(&ro); }
+    }
+    return card;
 }
 // Raw requests: the C library's ones depend on data that a game's threads don't have. All with the lock taken, except reading
 static void setPath(const char* a, const char* b, const char* c) {
@@ -222,6 +233,17 @@ static Rc copyOut(FileHandle h, s64 off, s64 size) {
     return rc;
 }
 
+// Opens a file of the app's build. It has to be there, so it is tried again if the card fails
+static Result openBuilt(const char* name, Service* f, s64* size) {
+    Result rc = 1;
+    for (int i = 0; i < 10 && rc; i++) {
+        if (i) svcSleepThread(20000000);
+        setPath(data, "out/", name);
+        if (R_SUCCEEDED(rc = sdOpen(1, f)) && R_FAILED(rc = sdSize(f, size))) serviceClose(f);
+    }
+    return rc;
+}
+
 // The same to data + name, with another name until it is complete, so that a cut doesn't leave a bad one
 static Rc copyTo(FileHandle h, s64 off, s64 size, const char* name) {
     static char from[0x301];
@@ -267,7 +289,7 @@ static void prepare(void) {
     char p[64], name[80];
     Line l = {.n = 0};
     u64 got = 0, copied = 0, bytes = 0, headers = 0;
-    bool ok = true;
+    bool ok = true, firstRead = false;
     memset(&need, 0, 16);
     if (readSmall("need.bin", &need, sizeof need, &got) && *(const u64*)need.magic == 0x4445454e584e4b4f && need.count <= MaxNeed && need.light <= MaxNeed - need.count && got == 16 + (u64)(need.count + need.light) * 16) {
         put(&l, "asked for "); num(&l, need.count); put(&l, " whole, "); num(&l, need.light); put(&l, " headers"); say(&l);
@@ -292,7 +314,7 @@ static void prepare(void) {
             const u64 n = size - at < (s64)sizeof chunk ? (u64)(size - at) : sizeof chunk;
             if (!(rc = romRead(hed, at, chunk, n))) now = fnv(now, chunk, n);
         }
-        if (!k) { firstHash = now; firstPkg = total; }
+        if (!k) { firstHash = now; firstPkg = total; firstRead = !rc; }
         Service f;
         s64 have = -1, len = 0;
         setPath(data, "originals/", label);
@@ -367,10 +389,22 @@ static void prepare(void) {
         if (ok) { setPath(data, "need.bin", ""); sdDelete(); }          // done
     }
     struct { u64 magic, hash; s64 base, rest, hed; } info;
-    if (readSmall("out/info.bin", &info, sizeof info, &got) && got == sizeof info && info.magic == 0x3154554f584e4b4f) {
+    bool there = false;
+    for (int i = 0; i < 3 && !there; i++) { if (i) svcSleepThread(20000000); there = readSmall("out/info.bin", &info, sizeof info, &got) && got == sizeof info && info.magic == 0x3154554f584e4b4f; }
+    if (there && !firstRead) { put(&l, "error the game's index couldn't be read"); say(&l); }
+    else if (there) {
         built = info.hash == firstHash && info.base == firstPkg;
         builtBase = info.base;
-        put(&l, built ? "mods on" : "the game was updated: apply the mods again"); say(&l);
+        if (!built) { put(&l, "the game was updated: apply the mods again"); say(&l); }
+        // Both files or none: the index alone would send the game to places that don't exist
+        for (int i = 0; i < 2 && built; i++) {
+            Service f; s64 size = 0;
+            put(&l, Games[game].prefix); put(&l, i ? "first.pkg" : "first.hed"); l.s[l.n] = 0; memcpy(p, l.s, l.n + 1); l.n = 0;
+            const Result r = openBuilt(p, &f, &size);
+            if (R_SUCCEEDED(r)) serviceClose(&f);
+            if (R_FAILED(r) || size != (i ? info.rest : info.hed)) { built = false; fail(p, r); put(&l, "mods off: apply them again"); say(&l); }
+        }
+        if (built) { put(&l, "mods on"); say(&l); }
     }
 }
 
@@ -395,7 +429,7 @@ static void serve(FileHandle* h, const char* path, Rc* rc) {
     if (built && !*rc) {
         const bool hed = same(rel, first.s);
         memcpy(first.s + first.n - 4, ".pkg", 5);
-        if (hed || same(rel, first.s)) { setPath(data, "out/", rel); r = sdOpen(1, &f); rest = !hed; }
+        if (hed || same(rel, first.s)) { r = openBuilt(rel, &f, &size); rest = !hed; if (r) fail(rel, r); }
     }
     if (r) { setPath(Mods, rel, ""); for (char* c = where; *c; c++) if (*c == '\\') *c = '/'; r = sdOpen(1, &f); }
     if (R_FAILED(r)) return;
@@ -407,9 +441,23 @@ static void serve(FileHandle* h, const char* path, Rc* rc) {
     put(&l, "from the card: "); put(&l, rel); say(&l);
 }
 
+static void startReport(void) {
+    setPath(data, "module.txt", "");
+    sdDelete();
+    if (R_FAILED(sdCreate(0)) || R_FAILED(sdOpen(2 | 4, &report))) report.session = 0;
+    reportSize = 0;
+    Line l = {.n = 0};
+    put(&l, "OpenKH-NX module 3"); say(&l);
+}
+
 static Rc hOpen(FileHandle* h, const char* path, int mode) {
     if (mode != 1 || !begins(path, "rom:/")) return rOpen(h, path, mode);
     lock();
+    if (!card && !prepared && begins(path + 5, Games[game].prefix)) {      // last chance: from here on the game would use its own files
+        if (openCard(80)) { startReport(); Line l = {.n = 0}; put(&l, "the card took a while to open"); say(&l); }
+        else prepared = true;
+    }
+    if (!card) { unlock(); return rOpen(h, path, mode); }
     if (!prepared && begins(path + 5, Games[game].prefix)) { prepared = true; prepare(); }
     Rc rc = rOpen(h, path, mode);
     serve(h, path, &rc);
@@ -520,14 +568,10 @@ HIDDEN void moduleInit(void) {          // rtld runs it before the game
     u64 program = 0;
     if (R_FAILED(svcGetInfo(&program, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0)) || program >> 12 != 0x0400b08022a58) return;
     for (u32 i = 0; i < sizeof Games / sizeof *Games; i++) if (Games[i].program == (program & 0xfff)) game = i;
-    if (game < 0 || R_FAILED(openCard())) return;       // the collection's menu and the other programs aren't touched
+    if (game < 0) return;       // the collection's menu and the other programs aren't touched
     Line p = {.n = 0};
     put(&p, "/switch/openkh-nx2/games/"); put(&p, Games[game].id); put(&p, "/"); p.s[p.n] = 0;
     memcpy(data, p.s, p.n + 1);
-    setPath(data, "module.txt", "");
-    sdDelete();
-    if (R_FAILED(sdCreate(0)) || R_FAILED(sdOpen(2 | 4, &report))) report.session = 0;
-    Line l = {.n = 0};
-    put(&l, "OpenKH-NX module 2"); say(&l);
-    install();
+    if (openCard(8)) startReport();
+    install();          // even without the card: it is tried again when the game opens its first file
 }

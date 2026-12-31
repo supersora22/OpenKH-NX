@@ -154,7 +154,28 @@ void File::close() {
 
 bool fileExists(const std::string& p) { struct stat s; return !stat(p.c_str(), &s) && S_ISREG(s.st_mode); }
 bool dirExists(const std::string& p) { struct stat s; return !stat(p.c_str(), &s) && S_ISDIR(s.st_mode); }
-int64_t fileSize(const std::string& p) { struct stat s; return !stat(p.c_str(), &s) && S_ISREG(s.st_mode) ? (int64_t)s.st_size : -1; }
+int64_t fileSize(const std::string& p, int64_t* date) {
+    struct stat s;
+    if (stat(p.c_str(), &s) || !S_ISREG(s.st_mode)) return -1;
+    if (date) *date = s.st_mtime;
+    return s.st_size;
+}
+bool equalFiles(const std::string& a, const std::string& b) {
+    try {
+        File x(a, "rb"), y(b, "rb");
+        int64_t left = x.size();
+        if (left != y.size()) return false;
+        x.seek(0); y.seek(0);
+        for (size_t step = 4096; left > 0; step = 128 * 1024) {      // most of them already differ at the start
+            const size_t n = (size_t)std::min<int64_t>(left, step);
+            Bytes p(n), q(n);
+            x.read(p.data(), n); y.read(q.data(), n);
+            if (p != q) return false;
+            left -= n;
+        }
+        return true;
+    } catch (const Error&) { return false; }        // it can't be read: applying it will say so
+}
 
 Bytes readFile(const std::string& p) {
     File f(p, "rb");

@@ -210,7 +210,7 @@ Catalog Github::catalog(const Progress& cb) {
                 if (std::any_of(r.pending.begin(), r.pending.end(), [&](auto& x) { return is(x.repo); }) || std::any_of(hidden.begin(), hidden.end(), is)) continue;
                 // The game topics are optional, and save reading the details of mods for other games
                 bool mine = false, other = false;
-                for (auto& g : t.topics) for (const char* k : {"bbs", "kh1", "kh2", "kh3d", "recom"}) if (g == k) (g == lib.paths.g->id ? mine : other) = true;
+                for (auto& g : t.topics) for (const char* k : {"bbs", "kh1", "kh2", "kh3d", "ddd", "recom"}) if (g == k) (g == lib.paths.g->id ? mine : other) = true;
                 if (mine || !other) r.pending.push_back({t.repo, t.about, false});
             }
             good++;

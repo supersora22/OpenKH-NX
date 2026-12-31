@@ -77,7 +77,8 @@ public:
 
     std::vector<ModSource> sources() const;     // the ones of every game
     // Files changed by two active mods at once, and which one stays. It only reads the mod.yml files.
-    std::vector<Conflict> conflicts() const;
+    // go: asked before comparing each pair of files; false stops it with Cancelled. What was compared is remembered, so it can go on later
+    std::vector<Conflict> conflicts(const std::function<bool()>& go = nullptr) const;
     std::string titleOf(const std::string& id) const;
     // The game is read through Atmosphère, which applies the installed mods: it is only the original if there was no first package of its own when the app opened
     bool gameClean = false;
@@ -114,11 +115,21 @@ public:
     int askOriginals();
     void installModule();
     void dropOriginals();                                   // the pieces; the indexes stay
+    void updateModule();                                    // Switch 2: puts this version's module if there is an older one
+    // Switch 2: the game keeps its files open while it runs, even suspended. Packages: the one with the mods can't be replaced
+    enum class GameOpen { No, Yes, Packages };
+    GameOpen gameOpen() const;
+    bool waitingGame() const;                               // Switch 2: the mods that are on need originals the game hasn't copied yet
+    // Switch 2: what the module did the last time the game was opened. None: it hasn't been opened since the mods were applied
+    enum class Started { None, On, Off };
+    Started lastStart(std::vector<std::string>* lines = nullptr) const;
     std::string moduleError() const;                        // why it couldn't copy everything the last time, or empty
     bool gameUpdated() const;                               // Switch 2: what was built is for another version of the game
 
 private:
-    mutable std::map<std::pair<std::string, std::string>, bool> same_;      // files of two mods already compared
+    struct Compared { int64_t size, dateA, dateB; bool same; int load; };   // load: the last one it was checked in
+    int loads_ = 0;
+    mutable std::map<std::pair<std::string, std::string>, Compared> same_;  // files of two mods already compared, while they don't change
     std::vector<std::string> missing;   // mods of the profile that aren't on the SD card now
     std::string profileFile(const std::string& n) const { return paths.profiles() + "/" + n + ".txt"; }
     std::string newProfileName(const std::string& n, const std::string& except) const;
